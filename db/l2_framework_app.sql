@@ -181,7 +181,7 @@ $$;
 
 -- ---------------------------------------------------------------------------
 -- Main loop. The framework app's only per-batch job is to keep the temporal
--- authority tables current (via l2_update_authorities, see authority_tracking.sql).
+-- authority tables current (via update_authorities, see authority_tracking.sql).
 -- Consumer apps (e.g. l2_notes) run their own loops and query these tables.
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE PROCEDURE main(
@@ -209,7 +209,7 @@ BEGIN
       CONTINUE;
     END IF;
 
-    PERFORM l2_update_authorities(__blocks_range.first_block, __blocks_range.last_block);
+    PERFORM update_authorities(__blocks_range.first_block, __blocks_range.last_block);
   END LOOP;
 
   ASSERT FALSE, 'unreachable';

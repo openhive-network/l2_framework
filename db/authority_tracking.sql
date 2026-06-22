@@ -16,7 +16,7 @@
 -- pow/pow2 new-vs-existing-account key initialization. WITNESS_SIGNING keys are
 -- intentionally not tracked (irrelevant to second-layer user signing).
 
-CREATE OR REPLACE FUNCTION l2_update_authorities(
+CREATE OR REPLACE FUNCTION update_authorities(
     _first_block INT,
     _last_block  INT
 )
