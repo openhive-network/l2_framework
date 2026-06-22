@@ -1,0 +1,40 @@
+#! /bin/bash
+# Start l2_framework block processing (the main loop). Run after install_app.sh.
+set -e
+set -o pipefail
+
+print_help () {
+    echo "Usage: $0 [OPTION[=VALUE]]..."
+    echo "  --host=VALUE          PostgreSQL host (default: localhost)"
+    echo "  --port=NUMBER         PostgreSQL port (default: 5432)"
+    echo "  --postgres-url=URL    Full PostgreSQL URL (overrides host/port)"
+    echo "  --schema=NAME         Context/schema name (default: l2)"
+    echo "  --stop-at-block=NUM   Stop after this block (default: run indefinitely)"
+    echo "  --help"
+}
+
+POSTGRES_USER=${POSTGRES_USER:-"haf_admin"}
+POSTGRES_HOST=${POSTGRES_HOST:-"localhost"}
+POSTGRES_PORT=${POSTGRES_PORT:-5432}
+POSTGRES_URL=${POSTGRES_URL:-""}
+L2_SCHEMA=${L2_SCHEMA:-"l2"}
+BLOCK_LIMIT=${BLOCK_LIMIT:-null}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --host=*)          POSTGRES_HOST="${1#*=}" ;;
+    --port=*)          POSTGRES_PORT="${1#*=}" ;;
+    --postgres-url=*)  POSTGRES_URL="${1#*=}" ;;
+    --schema=*)        L2_SCHEMA="${1#*=}" ;;
+    --stop-at-block=*) BLOCK_LIMIT="${1#*=}" ;;
+    --help)            print_help; exit 0 ;;
+    *) echo "ERROR: '$1' is not a valid option"; print_help; exit 1 ;;
+  esac
+  shift
+done
+
+POSTGRES_ACCESS=${POSTGRES_URL:-"postgresql://$POSTGRES_USER@$POSTGRES_HOST:$POSTGRES_PORT/haf_block_log?application_name=l2_framework_processing"}
+
+echo "Starting l2_framework processing (schema=${L2_SCHEMA}, stop-at=${BLOCK_LIMIT})..."
+psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on \
+  -c "SET SEARCH_PATH TO ${L2_SCHEMA}; CALL main('${L2_SCHEMA}'::hive.context_name, ${BLOCK_LIMIT});"
