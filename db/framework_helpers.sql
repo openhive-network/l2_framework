@@ -33,6 +33,7 @@ CREATE OR REPLACE FUNCTION parse_envelope(_l2_tx JSONB, _expected_app TEXT)
 RETURNS envelope
 LANGUAGE plpgsql
 IMMUTABLE
+SET search_path TO l2, hive, hafd, public   -- so the l2.envelope type resolves for cross-app callers
 AS $$
 DECLARE
   __e envelope;

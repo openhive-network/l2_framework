@@ -26,6 +26,8 @@ CREATE OR REPLACE FUNCTION check_authority(
 RETURNS BOOLEAN
 LANGUAGE plpgsql
 STABLE
+SET search_path TO l2, hive, hafd, public   -- so the (cross-app-called) function and its
+                                            -- recursive self-call resolve l2's own tables
 AS $$
 DECLARE
   __account_id INT;
@@ -101,6 +103,7 @@ CREATE OR REPLACE FUNCTION resolve_authority(
 RETURNS BOOLEAN
 LANGUAGE plpgsql
 STABLE
+SET search_path TO l2, hive, hafd, public
 AS $$
 DECLARE
   __method TEXT;

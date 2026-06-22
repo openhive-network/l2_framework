@@ -23,12 +23,9 @@ CREATE OR REPLACE FUNCTION update_authorities(
 RETURNS VOID
 LANGUAGE plpgsql
 VOLATILE
+SET search_path TO l2, hive, hafd, public
 AS $$
-DECLARE
-  __schema TEXT;
 BEGIN
-  SHOW SEARCH_PATH INTO __schema;
-
   -- 1. Effective end-of-block authority changes in the range.
   --    Each surviving row is one member (key OR account) of the new, complete
   --    authority for some (account, role) at the block it changed. Block-level
