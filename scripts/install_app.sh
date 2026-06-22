@@ -51,6 +51,6 @@ psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on -c "CREATE SCHEMA IF NOT EXISTS ${L2
 apply db/l2_framework_app.sql
 apply db/authority_tracking.sql
 apply db/authority_verifier.sql
-# Future (added by later milestones): db/l2_framework.sql (envelope/dedup/receipts helpers)
+apply db/framework_helpers.sql
 
 echo "l2_framework installed."
