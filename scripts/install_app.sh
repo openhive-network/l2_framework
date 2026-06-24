@@ -1,5 +1,8 @@
 #! /bin/bash
 # Install the l2_framework HAF app into a database already running a HAF instance.
+# Mirrors the proxy_whitelist / reputation_tracker install convention: create the
+# app roles, then install the schema (context + temporal authority tables + tracking
+# + verifier + framework helpers) owned by l2_framework_owner.
 set -e
 set -o pipefail
 
@@ -8,7 +11,7 @@ SRCPATH="${SCRIPTPATH}/.."
 
 print_help () {
     echo "Usage: $0 [OPTION[=VALUE]]..."
-    echo "  --host=VALUE              PostgreSQL host (default: localhost)"
+    echo "  --host=VALUE              PostgreSQL host (default: haf)"
     echo "  --port=NUMBER             PostgreSQL port (default: 5432)"
     echo "  --postgres-url=URL        Full PostgreSQL URL (overrides host/port)"
     echo "  --schema=NAME             Install schema / context name (default: l2)"
@@ -17,11 +20,12 @@ print_help () {
 }
 
 POSTGRES_USER=${POSTGRES_USER:-"haf_admin"}
-POSTGRES_HOST=${POSTGRES_HOST:-"localhost"}
+POSTGRES_HOST=${POSTGRES_HOST:-"haf"}
 POSTGRES_PORT=${POSTGRES_PORT:-5432}
 POSTGRES_URL=${POSTGRES_URL:-""}
 L2_SCHEMA=${L2_SCHEMA:-"l2"}
 IS_FORKING=${IS_FORKING:-"true"}
+POSTGRES_APP_NAME=l2_framework_install
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -36,21 +40,34 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-POSTGRES_ACCESS=${POSTGRES_URL:-"postgresql://$POSTGRES_USER@$POSTGRES_HOST:$POSTGRES_PORT/haf_block_log?application_name=l2_framework_install"}
+POSTGRES_ACCESS=${POSTGRES_URL:-"postgresql://$POSTGRES_USER@$POSTGRES_HOST:$POSTGRES_PORT/haf_block_log?application_name=${POSTGRES_APP_NAME}"}
 
-apply() { # $1 = sql file path relative to repo root
+apply() { # $1 = sql file path relative to repo root; installed as l2_framework_owner
   psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on \
-    -c "SET custom.is_forking = '$IS_FORKING'; SET SEARCH_PATH TO ${L2_SCHEMA};" \
+    -c "SET ROLE l2_framework_owner; SET custom.is_forking = '$IS_FORKING'; SET SEARCH_PATH TO ${L2_SCHEMA};" \
     -f "$SRCPATH/$1"
 }
 
 echo "Installing l2_framework into schema/context '${L2_SCHEMA}'..."
-psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on -c "CREATE SCHEMA IF NOT EXISTS ${L2_SCHEMA};"
+
+# Roles first (idempotent), then a schema owned by the app owner.
+psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on -f "$SRCPATH/db/builtin_roles.sql"
+psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on \
+  -c "SET ROLE l2_framework_owner; CREATE SCHEMA IF NOT EXISTS ${L2_SCHEMA} AUTHORIZATION l2_framework_owner;"
 
 # Order matters: app (context + tables + main loop) first, then the pieces it calls.
+# framework_helpers references the hive.l2_* C functions only inside function bodies,
+# so it installs cleanly even on a HAF without them (verification just can't run until
+# a HAF built with the l2_framework crypto functions is deployed).
 apply db/l2_framework_app.sql
 apply db/authority_tracking.sql
 apply db/authority_verifier.sql
 apply db/framework_helpers.sql
+
+# Let the read-only user see the app's objects (forward-compat for a future API).
+psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on \
+  -c "SET ROLE l2_framework_owner; GRANT USAGE ON SCHEMA ${L2_SCHEMA} TO l2_framework_user;"
+psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on \
+  -c "SET ROLE l2_framework_owner; GRANT SELECT ON ALL TABLES IN SCHEMA ${L2_SCHEMA} TO l2_framework_user;"
 
 echo "l2_framework installed."

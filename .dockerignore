@@ -1,0 +1,8 @@
+.git
+.gitattributes
+.gitignore
+.gitlab-ci.yml
+.dockerignore
+CLAUDE.md
+README.md
+tests/
