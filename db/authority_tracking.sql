@@ -92,10 +92,15 @@ BEGIN
     RETURN;
   END IF;
 
-  -- 2. Apply the pow new-vs-existing filter: keep a pow event only if it is the
-  --    account's earliest-ever authority block (a brand-new account → all roles)
-  --    or it sets the ACTIVE role (existing account → pow updates ACTIVE only).
-  --    "earliest-ever" combines this batch's events with already-stored history.
+  -- 2. Apply the pow/pow2 new-account filter: a pow or pow2 op modifies authority
+  --    ONLY when it creates the account (hived pow_evaluator/pow2_evaluator: for an
+  --    already-existing account the op does not touch authority at all — it merely
+  --    asserts the active key). So keep a pow event only at the account's
+  --    earliest-ever authority block (= its creation). "earliest-ever" combines
+  --    this batch's events with already-stored history.
+  --    (The legacy keyauth provider instead kept pow ACTIVE for existing accounts
+  --    and relied on a batch-scoped "drop if a non-pow op competes" filter, which is
+  --    batch-boundary dependent; the creation-only rule above is what consensus does.)
   CREATE TEMP TABLE __filtered ON COMMIT DROP AS
   WITH earliest AS (
     SELECT account_name, MIN(block_num) AS earliest_block
@@ -112,7 +117,6 @@ BEGIN
   FROM __events e
   JOIN earliest ea ON ea.account_name = e.account_name
   WHERE NOT e.is_pow
-     OR e.role = 'active'
      OR e.block_num = ea.earliest_block;
 
   -- 3. Block-level effective set: within (account, role, block) only the last op wins.
