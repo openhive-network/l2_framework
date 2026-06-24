@@ -6,15 +6,23 @@
 -- HFM's current-only keyauth state provider (which deletes+replaces in place);
 -- readability is an explicit goal.
 --
--- We reuse HAF's keyauth EXTRACTION functions (hive.get_keyauths / get_genesis_keyauths)
--- — same source-of-truth as the old provider — but store the results as versioned
--- intervals [valid_from, valid_to) instead of overwriting.
+-- We reuse HAF's keyauth EXTRACTION functions (hive.get_keyauths /
+-- get_genesis_keyauths / get_hf09|21|24_keyauths) — the same source-of-truth as the
+-- old provider — but store the results as versioned intervals [valid_from, valid_to)
+-- instead of overwriting. Source coverage mirrors state_providers/keyauth.sql:
+-- genesis (block 1), the hardfork fixups at their (mainnet) blocks, pow/pow2, and
+-- the normal authority-changing account ops. WITNESS_SIGNING keys are intentionally
+-- not tracked (irrelevant to second-layer user signing).
 --
--- M1 coverage: genesis (block 1) + the normal authority-changing account ops.
--- TODO (full mainnet fidelity, not needed for fresh test chains): hardfork fixups
--- hf09/hf21/hf24 (hive.get_hf{09,21,24}_keyauths at fixed mainnet blocks) and the
--- pow/pow2 new-vs-existing-account key initialization. WITNESS_SIGNING keys are
--- intentionally not tracked (irrelevant to second-layer user signing).
+-- pow semantics (matching the provider): a pow op for an account's FIRST-ever
+-- authority block creates the account (all roles); a pow op for an already-existing
+-- account updates only its ACTIVE authority.
+
+-- mainnet hardfork blocks at which authorities were patched (see keyauth.sql)
+CREATE OR REPLACE FUNCTION hf_fix_block(_hf INT)
+RETURNS INT LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE _hf WHEN 9 THEN 3202773 WHEN 21 THEN 35921786 WHEN 24 THEN 47797680 END;
+$$;
 
 CREATE OR REPLACE FUNCTION update_authorities(
     _first_block INT,
@@ -26,141 +34,152 @@ VOLATILE
 SET search_path TO l2, hive, hafd, public
 AS $$
 BEGIN
-  -- 1. Effective end-of-block authority changes in the range.
-  --    Each surviving row is one member (key OR account) of the new, complete
-  --    authority for some (account, role) at the block it changed. Block-level
-  --    granularity: within a block, only the last op that touched (account, role)
-  --    is effective (matches the cross-app block-level read granularity, doc 8D).
-  CREATE TEMP TABLE __auth_changes ON COMMIT DROP AS
-  WITH matching_op_types AS (
-    SELECT ot.id
-    FROM hafd.operation_types ot
-    WHERE ot.name IN (
+  -- 1. All authority-change events in the range, from every source, tagged with
+  --    their block, an in-block ordering key (op_seq), and whether they came from
+  --    a pow op (which needs the new-vs-existing filter in step 2).
+  CREATE TEMP TABLE __events ON COMMIT DROP AS
+  WITH op_types AS (
+    SELECT ot.id, ot.name FROM hafd.operation_types ot WHERE ot.name IN (
       'hive::protocol::account_create_operation',
       'hive::protocol::account_create_with_delegation_operation',
       'hive::protocol::create_claimed_account_operation',
       'hive::protocol::account_update_operation',
       'hive::protocol::account_update2_operation',
-      'hive::protocol::recover_account_operation'
+      'hive::protocol::recover_account_operation',
+      'hive::protocol::pow_operation',
+      'hive::protocol::pow2_operation'
     )
   ),
-  raw_events AS (
+  raw AS (
     -- genesis authorities at block 1
-    SELECT g.account_name, g.key_kind, g.key_auth, g.account_auth,
-           g.weight_threshold, g.w, 1 AS block_num, 0::BIGINT AS op_seq
+    SELECT g.account_name, g.key_kind, g.key_auth, g.account_auth, g.weight_threshold, g.w,
+           1 AS block_num, 0::BIGINT AS op_seq, FALSE AS is_pow
     FROM hive.get_genesis_keyauths() g
     WHERE _first_block <= 1 AND 1 <= _last_block
     UNION ALL
-    -- authority-changing operations in the range
+    -- hardfork fixups at their (mainnet) blocks, with a max in-block op_seq so they
+    -- win their block over any regular op (mirrors the provider's op_stable_id).
+    SELECT h.account_name, h.key_kind, h.key_auth, h.account_auth, h.weight_threshold, h.w,
+           hf_fix_block(9), hafd.operation_id(hf_fix_block(9), 2147483647), FALSE
+    FROM hive.get_hf09_keyauths() h
+    WHERE _first_block <= hf_fix_block(9) AND hf_fix_block(9) <= _last_block
+    UNION ALL
+    SELECT h.account_name, h.key_kind, h.key_auth, h.account_auth, h.weight_threshold, h.w,
+           hf_fix_block(21), hafd.operation_id(hf_fix_block(21), 2147483647), FALSE
+    FROM hive.get_hf21_keyauths() h
+    WHERE _first_block <= hf_fix_block(21) AND hf_fix_block(21) <= _last_block
+    UNION ALL
+    SELECT h.account_name, h.key_kind, h.key_auth, h.account_auth, h.weight_threshold, h.w,
+           hf_fix_block(24), hafd.operation_id(hf_fix_block(24), 2147483647), FALSE
+    FROM hive.get_hf24_keyauths() h
+    WHERE _first_block <= hf_fix_block(24) AND hf_fix_block(24) <= _last_block
+    UNION ALL
+    -- operation-carried authority changes
     SELECT (hive.get_keyauths(ov.body::hafd.operation)).*,
-           ov.block_num, ov.id AS op_seq
+           ov.block_num, ov.id,
+           (ot.name IN ('hive::protocol::pow_operation','hive::protocol::pow2_operation'))
     FROM operations_view ov
+    JOIN op_types ot ON ot.id = ov.op_type_id
     WHERE ov.block_num BETWEEN _first_block AND _last_block
-      AND ov.op_type_id IN (SELECT id FROM matching_op_types)
-  ),
-  events AS (
-    SELECT account_name,
-           lower(key_kind::TEXT)::authority_role AS role,
-           key_auth, account_auth, weight_threshold, w, block_num, op_seq
-    FROM raw_events
-    WHERE key_kind <> 'WITNESS_SIGNING'    -- not used for L2 user signing
-  ),
-  -- the op whose effect survives to end-of-block, per (account, role, block)
-  winning AS (
-    SELECT account_name, role, block_num, MAX(op_seq) AS op_seq
-    FROM events
-    GROUP BY account_name, role, block_num
   )
-  SELECT e.account_name, e.role, e.block_num,
-         e.key_auth, e.account_auth, e.weight_threshold, e.w
-  FROM events e
-  JOIN winning w
-    ON  e.account_name = w.account_name
-    AND e.role         = w.role
-    AND e.block_num    = w.block_num
-    AND e.op_seq       = w.op_seq;
+  SELECT account_name,
+         lower(key_kind::TEXT)::authority_role AS role,
+         key_auth, account_auth, weight_threshold, w, block_num, op_seq, is_pow
+  FROM raw
+  WHERE key_kind <> 'WITNESS_SIGNING';
 
-  IF NOT EXISTS (SELECT 1 FROM __auth_changes) THEN
-    RETURN;   -- nothing changed in this range
+  IF NOT EXISTS (SELECT 1 FROM __events) THEN
+    RETURN;
   END IF;
 
-  -- 2. Resolve account ids (the authority owner, and any referenced account member).
+  -- 2. Apply the pow new-vs-existing filter: keep a pow event only if it is the
+  --    account's earliest-ever authority block (a brand-new account → all roles)
+  --    or it sets the ACTIVE role (existing account → pow updates ACTIVE only).
+  --    "earliest-ever" combines this batch's events with already-stored history.
+  CREATE TEMP TABLE __filtered ON COMMIT DROP AS
+  WITH earliest AS (
+    SELECT account_name, MIN(block_num) AS earliest_block
+    FROM (
+      SELECT e.account_name, e.block_num FROM __events e
+      UNION ALL
+      SELECT a.name, t.valid_from
+      FROM l2.authority_threshold t JOIN accounts_view a ON a.id = t.account_id
+    ) x
+    GROUP BY account_name
+  )
+  SELECT e.account_name, e.role, e.key_auth, e.account_auth, e.weight_threshold, e.w,
+         e.block_num, e.op_seq
+  FROM __events e
+  JOIN earliest ea ON ea.account_name = e.account_name
+  WHERE NOT e.is_pow
+     OR e.role = 'active'
+     OR e.block_num = ea.earliest_block;
+
+  -- 3. Block-level effective set: within (account, role, block) only the last op wins.
   CREATE TEMP TABLE __resolved ON COMMIT DROP AS
-  SELECT av.id              AS account_id,
-         c.role,
-         c.block_num,
-         c.key_auth,
-         rav.id             AS ref_account_id,   -- NULL for key members
-         c.weight_threshold,
-         c.w
-  FROM __auth_changes c
-  JOIN accounts_view av  ON av.name = c.account_name
-  LEFT JOIN accounts_view rav ON rav.name = c.account_auth;
+  WITH winning AS (
+    SELECT account_name, role, block_num, MAX(op_seq) AS op_seq
+    FROM __filtered GROUP BY account_name, role, block_num
+  )
+  SELECT av.id AS account_id, f.role, f.block_num, f.key_auth,
+         rav.id AS ref_account_id, f.weight_threshold, f.w
+  FROM __filtered f
+  JOIN winning w ON w.account_name = f.account_name AND w.role = f.role
+                AND w.block_num = f.block_num AND w.op_seq = f.op_seq
+  JOIN accounts_view av  ON av.name = f.account_name
+  LEFT JOIN accounts_view rav ON rav.name = f.account_auth;
 
-  -- 3. One version boundary per (account, role, block): valid_to is the next block
-  --    that (account, role) changes again within this batch (else open / NULL).
+  -- 4. Version boundaries per (account, role, block): valid_to = the next block this
+  --    (account, role) changes again within this batch (else open / NULL).
   CREATE TEMP TABLE __versions ON COMMIT DROP AS
-  SELECT account_id, role, block_num AS valid_from,
-         weight_threshold,
+  SELECT account_id, role, block_num AS valid_from, weight_threshold,
          LEAD(block_num) OVER (PARTITION BY account_id, role ORDER BY block_num) AS valid_to
-  FROM (
-    SELECT DISTINCT account_id, role, block_num, weight_threshold
-    FROM __resolved
-  ) d;
+  FROM (SELECT DISTINCT account_id, role, block_num, weight_threshold FROM __resolved) d;
 
-  -- 4. Close any pre-existing open version for each changed (account, role) at the
+  -- 5. Close pre-existing open versions for each changed (account, role) at the
   --    first block it changes in this batch.
   WITH first_change AS (
-    SELECT account_id, role, MIN(block_num) AS min_block
-    FROM __resolved GROUP BY account_id, role
+    SELECT account_id, role, MIN(block_num) AS min_block FROM __resolved GROUP BY account_id, role
   )
-  UPDATE authority_threshold t SET valid_to = fc.min_block
-  FROM first_change fc
-  WHERE t.account_id = fc.account_id AND t.role = fc.role
-    AND t.valid_to IS NULL AND t.valid_from < fc.min_block;
+  UPDATE authority_threshold t SET valid_to = fc.min_block FROM first_change fc
+  WHERE t.account_id = fc.account_id AND t.role = fc.role AND t.valid_to IS NULL AND t.valid_from < fc.min_block;
 
   WITH first_change AS (
-    SELECT account_id, role, MIN(block_num) AS min_block
-    FROM __resolved GROUP BY account_id, role
+    SELECT account_id, role, MIN(block_num) AS min_block FROM __resolved GROUP BY account_id, role
   )
-  UPDATE authority_key k SET valid_to = fc.min_block
-  FROM first_change fc
-  WHERE k.account_id = fc.account_id AND k.role = fc.role
-    AND k.valid_to IS NULL AND k.valid_from < fc.min_block;
+  UPDATE authority_key k SET valid_to = fc.min_block FROM first_change fc
+  WHERE k.account_id = fc.account_id AND k.role = fc.role AND k.valid_to IS NULL AND k.valid_from < fc.min_block;
 
   WITH first_change AS (
-    SELECT account_id, role, MIN(block_num) AS min_block
-    FROM __resolved GROUP BY account_id, role
+    SELECT account_id, role, MIN(block_num) AS min_block FROM __resolved GROUP BY account_id, role
   )
-  UPDATE authority_account a SET valid_to = fc.min_block
-  FROM first_change fc
-  WHERE a.account_id = fc.account_id AND a.role = fc.role
-    AND a.valid_to IS NULL AND a.valid_from < fc.min_block;
+  UPDATE authority_account a SET valid_to = fc.min_block FROM first_change fc
+  WHERE a.account_id = fc.account_id AND a.role = fc.role AND a.valid_to IS NULL AND a.valid_from < fc.min_block;
 
-  -- 5. Insert the new versions.
+  -- 6. Insert the new versions.
   INSERT INTO authority_threshold (account_id, role, weight_threshold, valid_from, valid_to)
-  SELECT account_id, role, weight_threshold, valid_from, valid_to
-  FROM __versions
+  SELECT account_id, role, weight_threshold, valid_from, valid_to FROM __versions
   ON CONFLICT (account_id, role, valid_from) DO UPDATE
     SET weight_threshold = EXCLUDED.weight_threshold, valid_to = EXCLUDED.valid_to;
 
   INSERT INTO authority_key (account_id, role, public_key, weight, valid_from, valid_to)
   SELECT r.account_id, r.role, r.key_auth, r.w, v.valid_from, v.valid_to
-  FROM __resolved r
-  JOIN __versions v ON v.account_id = r.account_id AND v.role = r.role AND v.valid_from = r.block_num
+  FROM __resolved r JOIN __versions v
+    ON v.account_id = r.account_id AND v.role = r.role AND v.valid_from = r.block_num
   WHERE r.key_auth IS NOT NULL
   ON CONFLICT (account_id, role, public_key, valid_from) DO UPDATE
     SET weight = EXCLUDED.weight, valid_to = EXCLUDED.valid_to;
 
   INSERT INTO authority_account (account_id, role, ref_account_id, weight, valid_from, valid_to)
   SELECT r.account_id, r.role, r.ref_account_id, r.w, v.valid_from, v.valid_to
-  FROM __resolved r
-  JOIN __versions v ON v.account_id = r.account_id AND v.role = r.role AND v.valid_from = r.block_num
+  FROM __resolved r JOIN __versions v
+    ON v.account_id = r.account_id AND v.role = r.role AND v.valid_from = r.block_num
   WHERE r.ref_account_id IS NOT NULL
   ON CONFLICT (account_id, role, ref_account_id, valid_from) DO UPDATE
     SET weight = EXCLUDED.weight, valid_to = EXCLUDED.valid_to;
 
-  DROP TABLE __auth_changes;
+  DROP TABLE __events;
+  DROP TABLE __filtered;
   DROP TABLE __resolved;
   DROP TABLE __versions;
 END
