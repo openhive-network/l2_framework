@@ -101,23 +101,40 @@ BEGIN
   --    (The legacy keyauth provider instead kept pow ACTIVE for existing accounts
   --    and relied on a batch-scoped "drop if a non-pow op competes" filter, which is
   --    batch-boundary dependent; the creation-only rule above is what consensus does.)
-  CREATE TEMP TABLE __filtered ON COMMIT DROP AS
-  WITH earliest AS (
-    SELECT account_name, MIN(block_num) AS earliest_block
-    FROM (
-      SELECT e.account_name, e.block_num FROM __events e
-      UNION ALL
-      SELECT a.name, t.valid_from
-      FROM l2.authority_threshold t JOIN accounts_view a ON a.id = t.account_id
-    ) x
-    GROUP BY account_name
-  )
-  SELECT e.account_name, e.role, e.key_auth, e.account_auth, e.weight_threshold, e.w,
-         e.block_num, e.op_seq
-  FROM __events e
-  JOIN earliest ea ON ea.account_name = e.account_name
-  WHERE NOT e.is_pow
-     OR e.block_num = ea.earliest_block;
+  --
+  --    pow/pow2 ops only ever appear in the early chain (mining ended ~block 5M), so
+  --    the vast majority of batches contain none. Gate the whole earliest-block
+  --    computation on the presence of a pow event: otherwise every batch would scan
+  --    the large, ever-growing authority_threshold history just to keep every
+  --    (non-pow) event anyway — an O(history) cost per batch that dominates the run.
+  IF EXISTS (SELECT 1 FROM __events WHERE is_pow) THEN
+    CREATE TEMP TABLE __filtered ON COMMIT DROP AS
+    WITH earliest AS (
+      SELECT account_name, MIN(block_num) AS earliest_block
+      FROM (
+        SELECT e.account_name, e.block_num FROM __events e
+        UNION ALL
+        -- Stored history is only consulted for accounts that have a pow event in
+        -- this batch (their earliest_block decides whether the pow is kept); limit
+        -- the scan to those few accounts rather than the whole table.
+        SELECT a.name, t.valid_from
+        FROM l2.authority_threshold t JOIN accounts_view a ON a.id = t.account_id
+        WHERE a.name IN (SELECT account_name FROM __events WHERE is_pow)
+      ) x
+      GROUP BY account_name
+    )
+    SELECT e.account_name, e.role, e.key_auth, e.account_auth, e.weight_threshold, e.w,
+           e.block_num, e.op_seq
+    FROM __events e
+    JOIN earliest ea ON ea.account_name = e.account_name
+    WHERE NOT e.is_pow
+       OR e.block_num = ea.earliest_block;
+  ELSE
+    -- No pow events in this batch: every event is kept as-is.
+    CREATE TEMP TABLE __filtered ON COMMIT DROP AS
+    SELECT account_name, role, key_auth, account_auth, weight_threshold, w, block_num, op_seq
+    FROM __events;
+  END IF;
 
   -- 3. Block-level effective set: within (account, role, block) only the last op wins.
   CREATE TEMP TABLE __resolved ON COMMIT DROP AS
