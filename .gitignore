@@ -6,3 +6,4 @@ __pycache__/
 *.pyc
 .pytest_cache/
 set_version_in_sql.pgsql
+l2_e2e_report.xml

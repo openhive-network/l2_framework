@@ -1,6 +1,7 @@
 stages:
 - lint
 - build
+- test
 - publish
 
 variables:
@@ -10,6 +11,14 @@ variables:
   GIT_STRATEGY: fetch
   GIT_DEPTH: 0
   GIT_CLONE_PATH: $CI_BUILDS_DIR/fetch/$CI_RUNNER_SHORT_TOKEN/$CI_CONCURRENT_ID/$CI_PROJECT_PATH
+  # Testnet HAF image carrying the l2_framework crypto C functions
+  # (hive.l2_transaction_digest / l2_pubkey_to_bytea). Until those land in HAF
+  # develop, set this to a testnet image built from the efrias/l2-framework HAF
+  # branch and HAF_COMMIT to the matching HAF revision (a clone provides the
+  # test-tools harness under tests/integration/haf-local-tools). Once the C funcs
+  # are in develop, point HAF_TESTNET_IMAGE at the stock develop testnet image.
+  HAF_TESTNET_IMAGE: ""
+  HAF_COMMIT: "develop"
 
 include:
 - template: Workflows/Branch-Pipelines.gitlab-ci.yml
@@ -84,6 +93,39 @@ build_images:
   - |
     export DOCKER_BUILDKIT=1
     $CI_PROJECT_DIR/scripts/build_images.sh --push
+  tags:
+  - public-runner-docker
+
+# L2-transaction end-to-end test: installs the framework + the l2_notes example
+# consumer in a testnet HAF, broadcasts signed L2 custom_jsons via the test-tools
+# harness, drives both app loops, and asserts the applied/duplicate/auth_failed/
+# expired/wrong_role/multisig/key-rotation matrix. See scripts/run_e2e_test.sh.
+#
+# Skipped unless HAF_TESTNET_IMAGE is set (it needs a testnet HAF image carrying the
+# l2 crypto C functions). HAF_COMMIT selects the HAF checkout cloned for the harness.
+test_e2e:
+  extends: .docker_image_builder_job_template
+  stage: test
+  needs: []
+  rules:
+  - if: '$HAF_TESTNET_IMAGE == ""'
+    when: never
+  - when: on_success
+  before_script:
+  - !reference [.docker_image_builder_job_template, before_script]
+  - |
+    docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" $CI_REGISTRY
+  script:
+  - git clone --depth 1 --branch "$HAF_COMMIT" --recurse-submodules
+      "${CI_SERVER_PROTOCOL}://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}:${CI_SERVER_PORT}/hive/haf.git" haf_src
+  - HAF_SRC_DIR="$CI_PROJECT_DIR/haf_src" L2_FRAMEWORK_DIR="$CI_PROJECT_DIR"
+      "$CI_PROJECT_DIR/scripts/run_e2e_test.sh"
+  artifacts:
+    when: always
+    reports:
+      junit: l2_e2e_report.xml
+    paths:
+    - l2_e2e_report.xml
   tags:
   - public-runner-docker
 
