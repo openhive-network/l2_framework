@@ -116,7 +116,11 @@ test_e2e:
   - |
     docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" $CI_REGISTRY
   script:
-  - git clone --depth 1 --branch "$HAF_COMMIT" --recurse-submodules
+  # Clone HAF only for the test-tools harness (tests/integration/haf-local-tools, which
+  # pulls hiveio-test-tools from PyPI) -- no submodules needed; hived comes from the
+  # prebuilt HAF_TESTNET_IMAGE. Requires the l2_framework CI job token to have read
+  # access to hive/haf (add this project to hive/haf's CI job-token allowlist if private).
+  - git clone --depth 1 --branch "$HAF_COMMIT"
       "${CI_SERVER_PROTOCOL}://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}:${CI_SERVER_PORT}/hive/haf.git" haf_src
   - HAF_SRC_DIR="$CI_PROJECT_DIR/haf_src" L2_FRAMEWORK_DIR="$CI_PROJECT_DIR"
       "$CI_PROJECT_DIR/scripts/run_e2e_test.sh"
