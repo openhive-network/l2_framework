@@ -57,6 +57,7 @@ docker exec "$CONTAINER" bash -lc '
   python3.14 -m pip install -q pipx
   python3.14 -m pipx install poetry==2.1.3 >/dev/null
   cd /haf_src/tests/integration/haf-local-tools && poetry install
+  poetry run pip install -q rfc8785   # RFC-8785 reference, used by the test splitter
 '
 
 echo "Staging the test ..."

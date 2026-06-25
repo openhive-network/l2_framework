@@ -18,9 +18,11 @@ tests/jcs/test_jcs_digest.py.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from typing import Callable
 
+import rfc8785
 from sqlalchemy.sql import text
 
 
@@ -71,3 +73,38 @@ def build_signed_l2_tx(
 def l2_op(method: str, **params) -> dict:
     """One inner L2 operation, e.g. l2_op('set', account='alice', key='k', value='v')."""
     return {"method": method, "params": params}
+
+
+# --------------------------------------------------------------------------- #
+# Multi-part transactions (design doc §5)
+# --------------------------------------------------------------------------- #
+def _mp_hash(obj) -> str:
+    """Chain-agnostic content hash matching the DB's l2.multipart_hash:
+    sha256( 32 zero bytes || JCS(obj) )."""
+    return hashlib.sha256(b"\x00" * 32 + rfc8785.dumps(obj)).hexdigest()
+
+
+def split_l2_tx(app: str, op_chunks: list, expiration: str, nonce: str | None = None,
+                version: int = 1):
+    """Split a transaction's operations into a header part + one operation part per
+    chunk. `op_chunks` is a list of operation sub-lists (concatenated in order they
+    reproduce the full signed operation list). Returns (multipart_id, header_part,
+    [ops_parts]) — signatures are added separately via sig_part()."""
+    manifest = [_mp_hash(c) for c in op_chunks]
+    header = {"app": app, "version": version, "expiration": expiration,
+              "parts": len(op_chunks), "manifest": manifest}
+    if nonce is not None:
+        header["nonce"] = nonce
+    mid = _mp_hash(header)
+    header_part = {"app": app, "version": version,
+                   "multipart": {"id": mid, "kind": "header"}, "header": header}
+    ops_parts = [{"app": app, "version": version,
+                  "multipart": {"id": mid, "kind": "ops"}, "operations": c} for c in op_chunks]
+    return mid, header_part, ops_parts
+
+
+def sig_part(app: str, multipart_id: str, signatures: list, version: int = 1) -> dict:
+    """A signature-only part: contributes signatures over the (already committed)
+    operation set. Multiple sig parts are unioned (online multisig, §5.2)."""
+    return {"app": app, "version": version,
+            "multipart": {"id": multipart_id, "kind": "sigs"}, "signatures": signatures}

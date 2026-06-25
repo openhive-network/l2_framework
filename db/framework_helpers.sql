@@ -139,7 +139,23 @@ BEGIN
       CONSTRAINT pk_l2_receipts PRIMARY KEY (l1_op_id)
     )$f$, _schema);
 
+  -- multi-part reassembly buffer (see multipart.sql). Parts accumulate here until a
+  -- transaction completes or expires. ops parts are keyed by their content hash so a
+  -- forged part lands on its own (unused) key; sig parts are keyed by their op id.
+  EXECUTE format($f$
+    CREATE TABLE IF NOT EXISTS %I.l2_multipart_parts (
+      multipart_id TEXT       NOT NULL,
+      kind         TEXT       NOT NULL,   -- 'header' | 'ops' | 'sigs'
+      part_key     TEXT       NOT NULL,   -- header:'h'; ops:content-hash; sigs:op id
+      content      JSONB      NOT NULL,   -- header object / operations array / signatures array
+      expiration   TIMESTAMP,             -- set on the header row, for pruning
+      source_op_id BIGINT     NOT NULL,
+      CONSTRAINT pk_l2_multipart_parts PRIMARY KEY (multipart_id, kind, part_key)
+    )$f$, _schema);
+  EXECUTE format('CREATE INDEX IF NOT EXISTS idx_l2_multipart_exp ON %I.l2_multipart_parts (expiration)', _schema);
+
   PERFORM hive.app_register_table(_schema, 'l2_seen_digests', _schema);
   PERFORM hive.app_register_table(_schema, 'l2_receipts', _schema);
+  PERFORM hive.app_register_table(_schema, 'l2_multipart_parts', _schema);
 END
 $$;

@@ -52,7 +52,7 @@ SCRIPTPATH="$( cd -- "$(dirname "$0")" >/dev/null 2>&1 ; pwd -P )"
 
 export DOCKER_BUILDKIT=1
 
-REGISTRY="registry.gitlab.syncad.com/hive/l2-framework"
+REGISTRY="registry.gitlab.syncad.com/efrias/l2-framework"
 
 # Try to pull latest image for cache
 echo "Pulling latest image for cache..."
