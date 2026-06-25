@@ -52,7 +52,16 @@ SCRIPTPATH="$( cd -- "$(dirname "$0")" >/dev/null 2>&1 ; pwd -P )"
 
 export DOCKER_BUILDKIT=1
 
-REGISTRY="registry.gitlab.syncad.com/efrias/l2-framework"
+# Push under THIS project's own container registry. $CI_REGISTRY_IMAGE is the
+# predefined registry path for the current project (registry.gitlab.syncad.com/efrias/
+# l2_framework now, .../hive/l2-framework once moved) -- the only path the CI job token
+# may push to. The '/l2-framework' leaf matches publish_images' PUBLISH_IMAGES. Falls
+# back to the eventual hive path for local builds.
+if [ -n "${CI_REGISTRY_IMAGE:-}" ]; then
+  REGISTRY="${CI_REGISTRY_IMAGE}/l2-framework"
+else
+  REGISTRY="registry.gitlab.syncad.com/hive/l2-framework"
+fi
 
 # Try to pull latest image for cache
 echo "Pulling latest image for cache..."
