@@ -60,10 +60,11 @@ docker exec "$CONTAINER" bash -lc '
   poetry run pip install -q rfc8785   # RFC-8785 reference, used by the test splitter
 '
 
-echo "Staging the test ..."
+echo "Staging the tests ..."
+# Copy all l2_framework integration test modules + helpers into the harness dir (it
+# provides the haf_node fixture). Only our test_*.py files are run, not HAF's own.
 docker exec "$CONTAINER" bash -lc '
-  cp /l2_framework/tests/integration/test_l2_notes.py /l2_framework/tests/integration/l2_signing.py \
-     /haf_src/tests/integration/system/applications/
+  cp /l2_framework/tests/integration/*.py /haf_src/tests/integration/system/applications/
 '
 
 echo "Running pytest ..."
@@ -72,11 +73,12 @@ docker exec "$CONTAINER" bash -lc '
   export HIVED_PATH=/home/hived/bin/hived GET_DEV_KEY_PATH=/home/hived/bin/get_dev_key CLI_WALLET_PATH=/home/hived/bin/cli_wallet
   export BLOCK_LOG_UTIL_PATH=/home/hived/bin/block_log_util COMPRESS_BLOCK_LOG_PATH=/home/hived/bin/compress_block_log
   export DB_URL=postgresql://haf_admin@127.0.0.1:5432/haf_block_log
+  APPS=/haf_src/tests/integration/system/applications
   cd /haf_src/tests/integration/haf-local-tools
   poetry run pytest -p no:cacheprovider -o addopts= \
     --junitxml=/tmp/l2_e2e_report.xml \
-    /haf_src/tests/integration/system/applications/test_l2_notes.py
+    "$APPS/test_l2_notes.py" "$APPS/test_authority_tracking.py" "$APPS/test_verify_authority_oracle.py"
 '
 
 docker cp "$CONTAINER:/tmp/l2_e2e_report.xml" "${L2_FRAMEWORK_DIR}/l2_e2e_report.xml" 2>/dev/null || true
-echo "E2E test passed."
+echo "E2E tests passed."

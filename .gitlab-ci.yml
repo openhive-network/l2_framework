@@ -96,10 +96,14 @@ build_images:
   tags:
   - public-runner-docker
 
-# L2-transaction end-to-end test: installs the framework + the l2_notes example
-# consumer in a testnet HAF, broadcasts signed L2 custom_jsons via the test-tools
-# harness, drives both app loops, and asserts the applied/duplicate/auth_failed/
-# expired/wrong_role/multisig/key-rotation matrix. See scripts/run_e2e_test.sh.
+# L2 testnet integration tests (scripts/run_e2e_test.sh), all under the test-tools
+# harness against a testnet HAF:
+#   - test_l2_notes: signed L2 custom_jsons through the l2_notes consumer -- the
+#     applied/duplicate/auth_failed/expired/wrong_role/multisig/rotation matrix plus
+#     multi-part reassembly (with a forged part) and online-multisig signature collection.
+#   - test_authority_tracking: account ops -> the temporal authority tables match hived
+#     (database_api.find_accounts) for every role, with as-of-block versioning.
+#   - test_verify_authority_oracle: l2.check_authority vs hived verify_account_authority.
 #
 # Skipped unless HAF_TESTNET_IMAGE is set (it needs a testnet HAF image carrying the
 # l2 crypto C functions). HAF_COMMIT selects the HAF checkout cloned for the harness.
