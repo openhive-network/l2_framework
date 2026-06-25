@@ -73,7 +73,10 @@ VOLATILE
 AS $$
 DECLARE
   __env        l2.envelope;
-  __block_time TIMESTAMP := (SELECT created_at FROM hafd.blocks WHERE num = _block_num);
+  -- Use the context's blocks_view (reversible-aware): hafd.blocks only holds
+  -- irreversible blocks, so it is NULL while processing still-reversible blocks,
+  -- which would silently disable the expiration check.
+  __block_time TIMESTAMP := (SELECT created_at FROM blocks_view WHERE num = _block_num);
   __digest     BYTEA;
   __keys       BYTEA[];
   __op         JSONB;
@@ -176,7 +179,8 @@ BEGIN
   END IF;
 
   -- prune dedup entries that have expired as of the end of this range
-  __block_time := (SELECT created_at FROM hafd.blocks WHERE num = _last_block);
+  -- (blocks_view is reversible-aware; hafd.blocks would be NULL for reversible blocks)
+  __block_time := (SELECT created_at FROM blocks_view WHERE num = _last_block);
   DELETE FROM l2_seen_digests WHERE expiration <= __block_time;
 
   FOR __op IN

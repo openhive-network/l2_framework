@@ -136,15 +136,18 @@ def test_l2_notes_end_to_end(haf_node):
     wallet = tt.Wallet(attach_to=init_node)
     sign = signer(wallet)
 
-    # accounts: alice (single key), bob (2-of-2 posting multisig), mallory (unrelated),
-    # plus a relay account that broadcasts the custom_jsons (pays RC; not the L2 signer).
-    alice = tt.Account("alice")
+    # accounts: alice has DISTINCT active vs posting keys (so a posting signature does
+    # not satisfy the ACTIVE authority — needed for the delete-requires-active case);
+    # `alice` is alice's posting signer, `alice_act` her active/owner key. bob is a
+    # 2-of-2 posting multisig; mallory is unrelated. `relay` broadcasts the custom_jsons.
+    alice = tt.Account("alice", secret="posting")
+    alice_act = tt.Account("alice", secret="active")
     bob1, bob2 = tt.Account("bob", secret="k1"), tt.Account("bob", secret="k2")
     mallory = tt.Account("mallory")
     relay = "initminer"
 
     wallet.api.create_account_with_keys("initminer", "alice", "{}",
-                                        alice.public_key, alice.public_key, alice.public_key, alice.public_key)
+                                        alice_act.public_key, alice_act.public_key, alice.public_key, alice_act.public_key)
     wallet.api.create_account_with_keys("initminer", "mallory", "{}",
                                         mallory.public_key, mallory.public_key, mallory.public_key, mallory.public_key)
     # bob: posting authority requires BOTH bob1 and bob2 (threshold 2, each weight 1)
@@ -154,7 +157,7 @@ def test_l2_notes_end_to_end(haf_node):
     for name in ("alice", "bob"):
         wallet.api.transfer_to_vesting("initminer", name, tt.Asset.Test(10))
     # import keys before modifying authorities (changing bob's posting needs bob's ACTIVE key)
-    for acct in (alice, bob1, bob2, mallory):
+    for acct in (alice, alice_act, bob1, bob2, mallory):
         wallet.api.import_key(acct.private_key)
     wallet.api.update_account_auth_key("bob", "posting", bob2.public_key, 1)
     wallet.api.update_account_auth_threshold("bob", "posting", 2)
