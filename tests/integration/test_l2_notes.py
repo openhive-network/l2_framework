@@ -22,12 +22,13 @@ Scenarios (each yields exactly one receipt):
 """
 from __future__ import annotations
 
-import datetime
+import json
+import os
 import subprocess
 from pathlib import Path
 
-import pytest
 import test_tools as tt
+from schemas.operations.custom_json_operation import CustomJsonOperation
 from sqlalchemy.sql import text
 
 from haf_local_tools.haf_node.monolithic_workaround import apply_block_log_type_to_monolithic_workaround
@@ -35,7 +36,10 @@ from haf_local_tools.system.haf import connect_nodes
 
 from l2_signing import build_signed_l2_tx, l2_op
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+# The l2_framework repo root: set L2_FRAMEWORK_DIR when this test is run from inside
+# the HAF source tree (the container run mounts the repo there); otherwise default to
+# the repo this file lives in.
+REPO_ROOT = Path(os.getenv("L2_FRAMEWORK_DIR", Path(__file__).resolve().parents[2]))
 APP = "l2_notes"
 
 
@@ -64,17 +68,32 @@ def _psql(url: str, sql: str) -> None:
 
 def drive_to_head(haf_node, head: int) -> None:
     """Advance the framework loop first (so authority is current as of each block),
-    then the l2_notes loop. Run with autocommit since app_next_iteration commits."""
-    url = haf_node.database_url
-    _psql(url, f"SET search_path TO l2, hive, hafd, public; CALL main('l2'::hive.context_name, {head});")
-    _psql(url, f"SET search_path TO l2_notes, hive, hafd, public; CALL main('l2_notes'::hive.context_name, {head});")
+    then the l2_notes loop. Each statement must run in its own (autocommit) transaction
+    because main() commits via app_next_iteration, so we feed psql a file (-f) rather
+    than -c (which would wrap SET + CALL in a single transaction → 'invalid transaction
+    termination')."""
+    _run_loop(haf_node.database_url, "l2", head)
+    _run_loop(haf_node.database_url, "l2_notes", head)
+
+
+def _run_loop(url: str, schema: str, head: int) -> None:
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".sql", delete=False) as f:
+        f.write(f"SET search_path TO {schema}, hive, hafd, public;\n")
+        f.write(f"CALL main('{schema}'::hive.context_name, {head});\n")
+        path = f.name
+    subprocess.run(["psql", url, "-v", "ON_ERROR_STOP=on", "-f", path], check=True)
 
 
 def signer(wallet):
     """Return sign_digest(digest_hex, public_key) -> signature_hex backed by the
     wallet's beekeeper. Keys must already be imported into `wallet`."""
+    from test_tools.__private.user_handles.get_implementation import get_implementation
+    from test_tools.__private.wallet.wallet import Wallet
+    beekeeper_wallet = get_implementation(wallet, Wallet).beekeeper_wallet
+
     def _sign(digest_hex: str, public_key: str) -> str:
-        return wallet.sign_digest(sig_digest=digest_hex, key=public_key)
+        return beekeeper_wallet.sign_digest(sig_digest=digest_hex, key=public_key)
     return _sign
 
 
@@ -131,15 +150,18 @@ def test_l2_notes_end_to_end(haf_node):
     # bob: posting authority requires BOTH bob1 and bob2 (threshold 2, each weight 1)
     wallet.api.create_account_with_keys("initminer", "bob", "{}",
                                         bob1.public_key, bob1.public_key, bob1.public_key, bob1.public_key)
-    wallet.api.update_account("bob", "{}", bob1.public_key, bob1.public_key,
-                              {"weight_threshold": 2, "account_auths": [],
-                               "key_auths": [[bob1.public_key, 1], [bob2.public_key, 1]]},
-                              bob1.public_key)
+    # fund alice/bob with HP so they have RC to pay for their own account_update txs
+    for name in ("alice", "bob"):
+        wallet.api.transfer_to_vesting("initminer", name, tt.Asset.Test(10))
+    # import keys before modifying authorities (changing bob's posting needs bob's ACTIVE key)
     for acct in (alice, bob1, bob2, mallory):
         wallet.api.import_key(acct.private_key)
+    wallet.api.update_account_auth_key("bob", "posting", bob2.public_key, 1)
+    wallet.api.update_account_auth_threshold("bob", "posting", 2)
 
     def broadcast(tx: dict):
-        wallet.api.custom_json([], [relay], APP, tt.Json.serialize(tx) if hasattr(tt, "Json") else __import__("json").dumps(tx))
+        op = CustomJsonOperation(required_auths=[], required_posting_auths=[relay], id_=APP, json_=json.dumps(tx))
+        wallet.send([op], broadcast=True, blocking=True)
 
     aid = lambda n: account_id(session, n)
 
@@ -193,9 +215,8 @@ def test_l2_notes_end_to_end(haf_node):
 
     # --- rotation: alice rotates posting key; a tx signed by the OLD key must fail ---
     alice_new = tt.Account("alice", secret="rotated")
-    wallet.api.update_account("alice", "{}", alice.public_key, alice.public_key,
-                              {"weight_threshold": 1, "account_auths": [], "key_auths": [[alice_new.public_key, 1]]},
-                              alice.public_key)
+    wallet.api.update_account_auth_key("alice", "posting", alice_new.public_key, 1)  # add new key
+    wallet.api.update_account_auth_key("alice", "posting", alice.public_key, 0)      # remove old key (weight 0)
     wallet.api.import_key(alice_new.private_key)
     init_node.wait_number_of_blocks(2)
 

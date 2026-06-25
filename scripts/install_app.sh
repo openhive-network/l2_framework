@@ -50,10 +50,14 @@ apply() { # $1 = sql file path relative to repo root; installed as l2_framework_
 
 echo "Installing l2_framework into schema/context '${L2_SCHEMA}'..."
 
-# Roles first (idempotent), then a schema owned by the app owner.
+# Roles first (idempotent), then a schema owned by the app owner. Create the schema
+# as the connecting (admin) role with AUTHORIZATION so we don't require the owner to
+# hold database-level CREATE (a production HAF grants that to app owners, but a bare
+# HafNode test database does not); the owner still ends up owning the schema, so the
+# app SQL below (run via SET ROLE) can create its objects inside it.
 psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on -f "$SRCPATH/db/builtin_roles.sql"
 psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on \
-  -c "SET ROLE l2_framework_owner; CREATE SCHEMA IF NOT EXISTS ${L2_SCHEMA} AUTHORIZATION l2_framework_owner;"
+  -c "CREATE SCHEMA IF NOT EXISTS ${L2_SCHEMA} AUTHORIZATION l2_framework_owner;"
 
 # Order matters: app (context + tables + main loop) first, then the pieces it calls.
 # framework_helpers references the hive.l2_* C functions only inside function bodies,
