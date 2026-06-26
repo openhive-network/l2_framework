@@ -104,10 +104,21 @@ BEGIN
     RETURN;
   END IF;
 
-  -- 6. apply every op via the app callback
-  FOR __op IN SELECT * FROM jsonb_array_elements(__env.operations) LOOP
-    PERFORM l2_apply(__op, _block_num);
-  END LOOP;
+  -- 6. apply every op via the app callback. All-or-nothing: a raise from l2_apply (an
+  --    operation the app accepts syntactically but rejects on application -- e.g. a
+  --    duplicate/invalid name) rolls back this op's partial writes via plpgsql's
+  --    implicit savepoint and yields a terminal 'rejected' receipt (spec §A.6 step 8),
+  --    rather than aborting the whole block batch.
+  BEGIN
+    FOR __op IN SELECT * FROM jsonb_array_elements(__env.operations) LOOP
+      PERFORM l2_apply(__op, _block_num);
+    END LOOP;
+  EXCEPTION WHEN OTHERS THEN
+    INSERT INTO l2_receipts(l1_op_id, block_num, digest, status, error)
+      VALUES (_op_id, _block_num, __digest, 'rejected', SQLERRM);
+    IF _multipart_id IS NOT NULL THEN DELETE FROM l2_multipart_parts WHERE multipart_id = _multipart_id; END IF;
+    RETURN;
+  END;
 
   INSERT INTO l2_receipts(l1_op_id, block_num, digest, status, error)
     VALUES (_op_id, _block_num, __digest, 'applied', NULL);

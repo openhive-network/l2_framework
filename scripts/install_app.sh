@@ -66,6 +66,10 @@ psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on \
 apply db/l2_framework_app.sql
 apply db/authority_tracking.sql
 apply db/authority_verifier.sql
+# resolver_registry redefines resolve_authority to dispatch by DID method to a
+# registered resolver (lite accounts, ...); it must come AFTER authority_verifier
+# (which defines the base resolve_authority + check_authority it overrides/reuses).
+apply db/resolver_registry.sql
 apply db/framework_helpers.sql
 apply db/multipart.sql
 apply db/app_driver.sql
