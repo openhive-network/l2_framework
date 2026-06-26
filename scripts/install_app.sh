@@ -68,6 +68,7 @@ apply db/authority_tracking.sql
 apply db/authority_verifier.sql
 apply db/framework_helpers.sql
 apply db/multipart.sql
+apply db/app_driver.sql
 
 # Let the read-only user see the app's objects (forward-compat for a future API).
 psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on \
