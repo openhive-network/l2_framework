@@ -58,16 +58,16 @@ $$;
 -- The authority each operation requires. Zero rows => no L2 signature needed; RAISE
 -- for an operation this app does not understand (the framework records 'rejected').
 CREATE OR REPLACE FUNCTION l2_op_authority(_op JSONB)
-RETURNS TABLE(account TEXT, role l2.authority_role)
+RETURNS TABLE(account TEXT, role TEXT)
 LANGUAGE plpgsql
 STABLE
 SET search_path TO l2_notes, l2, hive, hafd, public
 AS $$
 BEGIN
   IF _op->>'method' = 'set' THEN
-    RETURN QUERY SELECT _op->'params'->>'account', 'posting'::l2.authority_role;
+    RETURN QUERY SELECT _op->'params'->>'account', 'posting'::TEXT;
   ELSIF _op->>'method' = 'delete' THEN
-    RETURN QUERY SELECT _op->'params'->>'account', 'active'::l2.authority_role;
+    RETURN QUERY SELECT _op->'params'->>'account', 'active'::TEXT;
   ELSE
     RAISE EXCEPTION 'unknown l2_notes method: %', _op->>'method';
   END IF;

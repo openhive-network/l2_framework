@@ -6,9 +6,12 @@
 -- reassembly, receipts, pruning, and the main loop -- lives here.
 --
 -- A consumer provides two callbacks in its own schema:
---   <app>.l2_op_authority(op JSONB) RETURNS TABLE(account TEXT, role l2.authority_role)
+--   <app>.l2_op_authority(op JSONB) RETURNS TABLE(account TEXT, role TEXT)
 --       -- the authority requirements of one operation (zero rows = needs no L2
---          signature). RAISE for an unknown/invalid operation (-> 'rejected').
+--          signature; multiple rows are ANDed). `account` is a DID (or bare L1 name)
+--          and `role` is free-form TEXT, so an op may require an app-defined role
+--          (e.g. a lite account's 'battle' role). RAISE for an unknown/invalid
+--          operation (-> 'rejected').
 --   <app>.l2_apply(op JSONB, block_num INT) RETURNS VOID
 --       -- apply one already-authorized operation to the app's own tables.
 -- and runs its loop with:  CALL l2.app_main('<app>'::hive.context_name, <max_block>);

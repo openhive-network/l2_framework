@@ -92,10 +92,13 @@ $$;
 
 -- Resolver dispatch by account type (the DID method). This is the §8G seam that
 -- lets other account types (lite accounts, ...) plug in their own resolver later.
--- M1 supports only L1 Hive accounts: `did:hive:<name>` or a bare `<name>`.
+-- This base version supports only L1 Hive accounts (`did:hive:<name>` or a bare
+-- `<name>`); resolver_registry.sql REPLACES it with the registry-dispatching version.
+-- _role is free-form TEXT (an app-defined role -- e.g. a lite 'battle' role -- never
+-- applies to an L1 account); see resolver_registry.sql.
 CREATE OR REPLACE FUNCTION resolve_authority(
     _did          TEXT,
-    _role         authority_role,
+    _role         TEXT,
     _signer_keys  BYTEA[],
     _as_of_block  INT,
     _max_depth    INT DEFAULT 4
@@ -118,7 +121,10 @@ BEGIN
   END IF;
 
   IF __method = 'hive' THEN
-    RETURN check_authority(__id, _role, _signer_keys, _as_of_block, _max_depth);
+    IF _role NOT IN ('owner', 'active', 'posting', 'memo') THEN
+      RETURN FALSE;
+    END IF;
+    RETURN check_authority(__id, _role::authority_role, _signer_keys, _as_of_block, _max_depth);
   END IF;
 
   -- Other account types register their resolver here later (e.g. lite accounts).

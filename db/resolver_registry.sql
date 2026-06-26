@@ -7,9 +7,14 @@
 -- authority model into the framework without changing framework code.
 --
 -- A registered resolver MUST have the signature
---   fn(_id TEXT, _role authority_role, _signer_keys BYTEA[], _as_of_block INT, _max_depth INT)
+--   fn(_id TEXT, _role TEXT, _signer_keys BYTEA[], _as_of_block INT, _max_depth INT)
 --   RETURNS BOOLEAN
 -- where _id is the DID's method-specific identifier (the part after did:<method>:).
+--
+-- _role is free-form TEXT, not the L1 authority_role enum: an account type may define
+-- its own roles (e.g. a lite account's app-defined 'battle' key role). The standard L1
+-- roles (owner/active/posting/memo) are reserved with their usual meaning; everything
+-- else is an app-defined role resolved entirely by the owning resolver.
 
 CREATE TABLE IF NOT EXISTS l2.resolver_registry (
   method      TEXT PRIMARY KEY,        -- DID method, e.g. 'lite'
@@ -37,7 +42,7 @@ $$;
 -- through this dispatcher); _max_depth bounds that cross-resolver recursion.
 CREATE OR REPLACE FUNCTION resolve_authority(
     _did          TEXT,
-    _role         authority_role,
+    _role         TEXT,
     _signer_keys  BYTEA[],
     _as_of_block  INT,
     _max_depth    INT DEFAULT 4
@@ -62,7 +67,12 @@ BEGIN
   END IF;
 
   IF __method = 'hive' THEN
-    RETURN check_authority(__id, _role, _signer_keys, _as_of_block, _max_depth);
+    -- L1 accounts only ever have the standard Hive roles; an app-defined role never
+    -- applies to one. Unknown role => not satisfied (and keeps the enum cast safe).
+    IF _role NOT IN ('owner', 'active', 'posting', 'memo') THEN
+      RETURN FALSE;
+    END IF;
+    RETURN check_authority(__id, _role::authority_role, _signer_keys, _as_of_block, _max_depth);
   END IF;
 
   SELECT resolver_fn INTO __fn FROM l2.resolver_registry WHERE method = __method;
