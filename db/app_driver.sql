@@ -6,12 +6,15 @@
 -- reassembly, receipts, pruning, and the main loop -- lives here.
 --
 -- A consumer provides two callbacks in its own schema:
---   <app>.l2_op_authority(op JSONB) RETURNS TABLE(account TEXT, role TEXT)
+--   <app>.l2_op_authority(op JSONB) RETURNS TABLE(account TEXT, role TEXT, alt_group INT)
 --       -- the authority requirements of one operation (zero rows = needs no L2
---          signature; multiple rows are ANDed). `account` is a DID (or bare L1 name)
---          and `role` is free-form TEXT, so an op may require an app-defined role
---          (e.g. a lite account's 'battle' role). RAISE for an unknown/invalid
---          operation (-> 'rejected').
+--          signature). `account` is a DID (or bare L1 name) and `role` is free-form
+--          TEXT, so an op may require an app-defined role (e.g. a lite account's
+--          'battle' role). Requirements are an AND of OR-groups: rows sharing an
+--          alt_group are alternatives (any one suffices -- e.g. the set of roles
+--          allowed to edit an authority); a NULL alt_group is its own required group.
+--          So all-required is the default (distinct/NULL groups) and "X OR Y" uses a
+--          shared alt_group. RAISE for an unknown/invalid operation (-> 'rejected').
 --   <app>.l2_apply(op JSONB, block_num INT) RETURNS VOID
 --       -- apply one already-authorized operation to the app's own tables.
 -- and runs its loop with:  CALL l2.app_main('<app>'::hive.context_name, <max_block>);
@@ -43,7 +46,6 @@ DECLARE
   __digest     BYTEA;
   __keys       BYTEA[];
   __op         JSONB;
-  __req        RECORD;
   __authorized BOOLEAN := TRUE;
   __terminal   BOOLEAN := (_multipart_id IS NULL);
 BEGIN
@@ -70,14 +72,24 @@ BEGIN
   -- 3. recover signer keys
   __keys := l2.recovered_keys(__env.signed_fields, __env.signatures);
 
-  -- 4. authorize every op against authority AS OF this block, via the app callback
+  -- 4. authorize every op against authority AS OF this block, via the app callback.
+  --    Requirements form an AND of OR-groups: l2_op_authority rows that share an
+  --    alt_group are alternatives (any one satisfies the group -- e.g. the roles allowed
+  --    to edit an authority); a NULL alt_group is its own singleton group; ALL groups
+  --    must be satisfied. So the common single-requirement / all-required cases just use
+  --    NULL, while an op can also accept "role X OR role Y" via a shared alt_group.
   BEGIN
     FOR __op IN SELECT * FROM jsonb_array_elements(__env.operations) LOOP
-      FOR __req IN SELECT * FROM l2_op_authority(__op) LOOP
-        IF NOT l2.resolve_authority(__req.account, __req.role, __keys, _block_num) THEN
-          __authorized := FALSE; EXIT;
-        END IF;
-      END LOOP;
+      SELECT COALESCE(bool_and(__grp_ok), TRUE) INTO __authorized
+      FROM (
+        SELECT bool_or(l2.resolve_authority(req.account, req.role, __keys, _block_num)) AS __grp_ok
+        FROM (
+          -- NULL alt_group -> a unique (negative) group id, so it stands alone
+          SELECT account, role, COALESCE(alt_group, -(row_number() OVER ())::int) AS __g
+          FROM l2_op_authority(__op)
+        ) req
+        GROUP BY req.__g
+      ) groups;
       IF NOT __authorized THEN EXIT; END IF;
     END LOOP;
   EXCEPTION WHEN OTHERS THEN
