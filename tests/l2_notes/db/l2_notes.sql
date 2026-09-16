@@ -109,3 +109,8 @@ BEGIN
   CALL l2.app_main(_context, _max_block);
 END
 $$;
+
+-- Register with the HAF application registry (haf#341): gated on the framework app
+-- `l2`; per-range procedure = the generated <schema>.process_blocks (a plain
+-- l2.process_block_range over the range). Idempotent.
+SELECT l2.register_app(current_schema()::hive.context_name, ARRAY['l2']::hive.context_name[]);

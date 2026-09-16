@@ -180,6 +180,21 @@ END
 $$;
 
 -- ---------------------------------------------------------------------------
+-- Per-range work: keep the temporal authority tables current. This is the procedure
+-- the HAF application registry (haf#341) records for the `l2` app, so a generic
+-- block-processing driver can move it; main() below dispatches to it too.
+-- search_path pinned (no transaction control here) so it runs from a driver session.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE PROCEDURE process_blocks(_block_range hive.blocks_range)
+LANGUAGE plpgsql
+SET search_path TO l2, hive, hafd, public
+AS $$
+BEGIN
+  PERFORM update_authorities(_block_range.first_block, _block_range.last_block);
+END
+$$;
+
+-- ---------------------------------------------------------------------------
 -- Main loop. The framework app's only per-batch job is to keep the temporal
 -- authority tables current (via update_authorities, see authority_tracking.sql).
 -- Consumer apps (e.g. l2_notes) run their own loops and query these tables.
@@ -209,7 +224,7 @@ BEGIN
       CONTINUE;
     END IF;
 
-    PERFORM update_authorities(__blocks_range.first_block, __blocks_range.last_block);
+    CALL process_blocks(__blocks_range);
   END LOOP;
 
   ASSERT FALSE, 'unreachable';

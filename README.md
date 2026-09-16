@@ -14,8 +14,10 @@ JCS primitives it depends on live there.
 
 ## Status
 
-**Milestone 1 — real L1 Hive accounts only.** No lite accounts, social login,
-events, registry, multi-part, or online-multisig yet. The framework + an
+**Milestone 1 — real L1 Hive accounts only** (plus multi-part transactions,
+on-chain multisig signature collection, the pluggable authority-resolver registry,
+and HAF application-registry integration -- see below). No social login, events, or
+the on-chain app/op requirements registry yet. The framework + an
 L1-account authority resolver is independently useful and fully testable with
 ordinary Hive accounts; lite accounts arrive later as a separate app that plugs in
 its own account/auth resolver.

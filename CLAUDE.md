@@ -5,8 +5,10 @@ HAF application implementing the second-layer (L2) transaction framework for Hiv
 canonical (RFC-8785 JCS) signing digest, secp256k1 signature recovery, a recursive
 authority verifier, and its own time-travel-capable L1 authority tracking.
 
-**Milestone 1 scope: real L1 Hive accounts only.** No lite accounts, social login,
-events, registry, multi-part, or online-multisig yet.
+**Milestone 1 scope: real L1 Hive accounts only** (lite accounts are a separate app
+that plugs in a resolver). Has multi-part txs, on-chain multisig collection, the
+resolver registry, and HAF application-registry integration (`l2.register_app`,
+haf#341). No social login, events, or on-chain requirements registry yet.
 
 ## Tech Stack
 - PostgreSQL / PL/pgSQL (a HAF app)

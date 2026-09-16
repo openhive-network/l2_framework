@@ -74,6 +74,12 @@ apply db/framework_helpers.sql
 apply db/multipart.sql
 apply db/app_driver.sql
 
+# Register the framework app itself with the HAF application registry (haf#341): its
+# per-range procedure keeps the temporal authority tables current, so a generic
+# block-processing driver can move it (`haf_app_driver.py --app ${L2_SCHEMA}`).
+psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on \
+  -c "SET ROLE l2_framework_owner; SET SEARCH_PATH TO ${L2_SCHEMA}; SELECT l2.register_app('${L2_SCHEMA}'::hive.context_name, ARRAY[]::hive.context_name[], '${L2_SCHEMA}.process_blocks');"
+
 # Let the read-only user see the app's objects (forward-compat for a future API).
 psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on \
   -c "SET ROLE l2_framework_owner; GRANT USAGE ON SCHEMA ${L2_SCHEMA} TO l2_framework_user;"

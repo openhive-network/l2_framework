@@ -17,7 +17,9 @@
 --          shared alt_group. RAISE for an unknown/invalid operation (-> 'rejected').
 --   <app>.l2_apply(op JSONB, block_num INT) RETURNS VOID
 --       -- apply one already-authorized operation to the app's own tables.
--- and runs its loop with:  CALL l2.app_main('<app>'::hive.context_name, <max_block>);
+-- registers itself at install with l2.register_app('<app>', ARRAY['l2', ...]) and
+-- either runs the classic loop, CALL l2.app_main('<app>'::hive.context_name, <max_block>),
+-- or is moved by the generic HAF block-processing driver (haf_app_driver.py --app <app>).
 --
 -- These functions deliberately do NOT pin search_path: they are always called with the
 -- consumer schema first on the path (l2.app_main is reached via the consumer's main,
@@ -183,54 +185,109 @@ BEGIN
 END
 $$;
 
--- The consumer main loop. Drives _context and processes each batch, but never advances
--- past any of its dependency contexts `_depends_on` -- so an op processed here always
--- sees the state those upstream apps produced for the same block (e.g. authority
--- changes tracked by the l2_framework app, and account state from a lite-account app).
--- _depends_on defaults to {l2} (the authority app); pass {l2, <lite-account app>, ...}
--- for an app that also depends on others, or {} to disable gating.
+-- The consumer main loop -- the classic eternal `CALL main()` form, and (with
+-- _max_block) the bounded form the tests drive. Drives _context and CALLs the
+-- consumer's process_blocks(hive.blocks_range) for each delivered range: the same
+-- per-range procedure the HAF application registry records for the app, so this loop
+-- and a generic block-processing driver (haf_app_driver.py --app <context>) share one
+-- body. Dependency gating is the registry's job -- hive.app_next_iteration caps every
+-- range at the lowest block the app's registered dependencies have committed -- so the
+-- app must be registered (l2.register_app, from its install) before it is driven.
 --
--- (Stopgap: gating the block limit to the minimum processed block across dependencies.
--- The loop / cross-app coordination mechanism is expected to change. Gating via _limit
--- avoids holding an idle-in-transaction wait.)
 -- NOTE: no SET search_path here -- a procedure with a SET clause runs atomically and
 -- could not perform the transaction control app_next_iteration needs. It inherits the
--- caller's path (the consumer schema), so process_block_range resolves the consumer's
--- context views / l2_* tables / callbacks; framework objects are schema-qualified.
+-- caller's path (the consumer schema first), so current_schema() is the consumer.
 CREATE OR REPLACE PROCEDURE l2.app_main(
     _context    hive.context_name,
-    _max_block  INT DEFAULT NULL,
-    _depends_on hive.context_name[] DEFAULT ARRAY['l2']::hive.context_name[]
+    _max_block  INT DEFAULT NULL
 )
 LANGUAGE plpgsql
 AS $$
 DECLARE
-  __range    hive.blocks_range := (0, 0);
-  __dep_head INT;
-  __limit    INT;
+  __range  hive.blocks_range := (0, 0);
+  __schema TEXT := current_schema();
 BEGIN
-  RAISE NOTICE 'l2 app % entering main loop (depends on %); last processed block: %',
-    _context, _depends_on, hive.app_get_current_block_num(_context);
-  LOOP
-    -- furthest block every dependency has finished (NULL if there are no dependencies)
-    SELECT MIN(hive.app_get_current_block_num(d)) INTO __dep_head
-    FROM unnest(COALESCE(_depends_on, ARRAY[]::hive.context_name[])) AS d;
-    -- LEAST() ignores NULLs: with no deps -> _max_block (ungated); with deps and no
-    -- _max_block -> __dep_head (gated to head); otherwise the smaller of the two.
-    __limit := LEAST(_max_block, __dep_head);
+  IF NOT EXISTS (SELECT 1 FROM hafd.applications WHERE name = _context::TEXT) THEN
+    RAISE EXCEPTION 'l2.app_main: application % is not registered (l2.register_app runs from the app install)', _context;
+  END IF;
+  IF to_regprocedure(format('%I.process_blocks(hive.blocks_range)', __schema)) IS NULL THEN
+    RAISE EXCEPTION 'l2.app_main: %.process_blocks(hive.blocks_range) not found (search_path must put the app schema first; l2.register_app creates it)', __schema;
+  END IF;
 
-    CALL hive.app_next_iteration(_context, __range, _override_max_batch => NULL, _limit => __limit);
+  RAISE NOTICE 'l2 app % entering main loop; last processed block: %',
+    _context, hive.app_get_current_block_num(_context);
+
+  LOOP
+    CALL hive.app_next_iteration(_context, __range, _override_max_batch => NULL, _limit => _max_block);
 
     IF __range IS NULL THEN
-      -- nothing to do: either we reached the requested limit, or we are waiting for new
-      -- blocks / for a dependency context to advance.
+      -- nothing to do: the requested limit is reached, or we are waiting for new blocks /
+      -- for a dependency to advance
       IF _max_block IS NOT NULL AND hive.app_get_current_block_num(_context) >= _max_block THEN
         RETURN;
       END IF;
       CONTINUE;
     END IF;
 
-    PERFORM l2.process_block_range(_context::text, __range.first_block, __range.last_block);
+    EXECUTE format('CALL %I.process_blocks($1)', __schema) USING __range;
   END LOOP;
+END
+$$;
+
+-- Register a consumer app with the HAF application registry (haf#341) so that
+--   (a) hive.app_next_iteration gates it on its dependencies, and
+--   (b) a generic block-processing driver (haf_app_driver.py --app <context>) can move
+--       it: the driver reads hafd.applications and CALLs the registered
+--       process_procedure(hive.blocks_range) for each delivered range (as does l2.app_main).
+--
+-- _process_procedure: '<schema>.<proc>' taking (hive.blocks_range). NULL (the default)
+--   means <schema>.process_blocks: generated here as the plain "l2.process_block_range
+--   over the range" body UNLESS the consumer already defined one (an app with extra
+--   per-range work -- e.g. an indexing pass before the L2 ops -- defines its own
+--   process_blocks before calling this; it is never overwritten). Generated or not,
+--   process_blocks should pin search_path to the consumer schema so it runs correctly
+--   from a driver session (which has no app-specific search_path).
+-- _depends_on: registered application names this app must never run ahead of.
+-- Idempotent; run it from the install script (after the framework is installed and the
+-- dependencies are registered).
+CREATE OR REPLACE FUNCTION l2.register_app(
+    _context           hive.context_name,
+    _depends_on        hive.context_name[] DEFAULT ARRAY['l2']::hive.context_name[],
+    _process_procedure TEXT DEFAULT NULL,
+    _schema            TEXT DEFAULT NULL
+)
+RETURNS VOID
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  __schema TEXT := COALESCE(_schema, _context::TEXT);
+  __proc   TEXT := _process_procedure;
+  __dep    TEXT;
+BEGIN
+  IF __proc IS NULL THEN
+    __proc := format('%I.process_blocks', __schema);
+    IF to_regprocedure(__proc || '(hive.blocks_range)') IS NULL THEN
+      EXECUTE format($p$
+        CREATE PROCEDURE %I.process_blocks(_block_range hive.blocks_range)
+        LANGUAGE plpgsql
+        SET search_path TO %I, l2, hive, hafd, public
+        AS $b$
+        BEGIN
+          PERFORM l2.process_block_range(%L, _block_range.first_block, _block_range.last_block);
+        END
+        $b$
+      $p$, __schema, __schema, _context::TEXT);
+      RAISE NOTICE 'l2.register_app: created %(hive.blocks_range)', __proc;
+    END IF;
+  END IF;
+
+  PERFORM hive.app_register(_context::TEXT, ARRAY[_context::TEXT]::hive.contexts_group, __proc);
+  -- (plain TEXT loop var: a hive.context_name local would be NULL-initialised, which
+  -- that NOT NULL domain rejects on block entry)
+  FOR __dep IN SELECT d::TEXT FROM unnest(COALESCE(_depends_on, ARRAY[]::hive.context_name[])) AS d LOOP
+    PERFORM hive.app_add_dependency(_context::TEXT, __dep);
+  END LOOP;
+  RAISE NOTICE 'l2.register_app: % registered (process procedure %, depends on %)',
+    _context, __proc, _depends_on;
 END
 $$;
