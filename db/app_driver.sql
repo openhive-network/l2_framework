@@ -145,12 +145,18 @@ $$;
 
 -- Process every L2 custom_json for `_app` in [_first,_last] in op-id order, routing
 -- multi-part parts through reassembly; prune expired dedup entries + multi-part sets.
-CREATE OR REPLACE FUNCTION l2.process_block_range(_app TEXT, _first_block INT, _last_block INT)
+-- `_app` is the on-chain identity: the custom_json id AND the envelope's in-body `app`.
+-- `_schema` is where this installation keeps its l2_* tables (l2.setup_app_tables); it
+-- defaults to `_app` for the common case where the schema is named after the app. An
+-- installation listening on a different custom_json id (e.g. a test namespace
+-- `lite_account_test` installed in schema `lite_account`) MUST pass its schema.
+CREATE OR REPLACE FUNCTION l2.process_block_range(_app TEXT, _first_block INT, _last_block INT, _schema TEXT DEFAULT NULL)
 RETURNS VOID
 LANGUAGE plpgsql
 VOLATILE
 AS $$
 DECLARE
+  __schema     TEXT     := COALESCE(_schema, _app);
   __cj_type_id SMALLINT := (SELECT id FROM hafd.custom_json_types WHERE custom_json_id = _app);
   __block_time TIMESTAMP;
   __op         RECORD;
@@ -162,7 +168,7 @@ BEGIN
 
   __block_time := (SELECT created_at FROM blocks_view WHERE num = _last_block);
   DELETE FROM l2_seen_digests WHERE expiration <= __block_time;
-  PERFORM l2.prune_multipart(_app, __block_time);
+  PERFORM l2.prune_multipart(__schema, __block_time);
 
   FOR __op IN
     SELECT ov.id, ov.block_num, (ov.body_value->>'json')::jsonb AS l2tx, b.created_at AS block_time
@@ -173,7 +179,7 @@ BEGIN
     ORDER BY ov.id
   LOOP
     IF __op.l2tx ? 'multipart' THEN
-      __full := l2.multipart_ingest(_app, __op.l2tx, __op.id, __op.block_time);
+      __full := l2.multipart_ingest(__schema, __op.l2tx, __op.id, __op.block_time);
       IF __full IS NOT NULL THEN
         PERFORM l2.process_l2_transaction(_app, __op.id, __op.block_num, __op.block_time,
                                           __full, __op.l2tx->'multipart'->>'id');
