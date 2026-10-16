@@ -1,0 +1,83 @@
+# Profile for hive/l2_framework, written by `aidev project scaffold` (#13561).
+#
+# Schema reference: docs/architecture/project-profile.md
+# Onboarding procedure: the `onboard-external-project` skill.
+# Guide: docs/operations/onboarding-an-external-project.md
+#
+# The generator writes a starting point, not a governed answer: every
+# binding below is the command a maintainer said this project runs, and it
+# is reviewed and edited like any other declaration.
+version: 2
+project: l2-framework
+
+gitlab:
+  host: "gitlab.syncad.com"
+  path: "hive/l2_framework"
+  id: 612
+
+# AIDEV integrates into its own branch and hands it off to master by merge
+# request (`aidev handoff l2-framework --session <name>`), as hive/lite_gateway
+# does. master is protected (Maintainers only); AIDEV never pushes it.
+# aidev/integration is protected too: this project deletes source branches on
+# merge, so merge the handoff MR keeping the source branch.
+branches:
+  integration: "aidev/integration"
+  handoff: "master"
+
+# How this project's suites execute (#13892): one kind, stated once. The image is
+# the HAF testnet image with its entrypoint cleared plus the HAF test-tools
+# harness (.aidev/runtime/Dockerfile, hive/haf's own pattern); the suites start
+# PostgreSQL (and, for e2e, hived) inside it, so no service stack is declared.
+# It runs as the image's sudo-capable `hived` user, uid 1000 — the uid AIDEV's
+# hosts run the container as; run-checks.sh fails with that reason otherwise.
+environment:
+  kind: "container"
+  image: "registry.gitlab.syncad.com/hive/l2_framework/aidev-tests@sha256:80694e74b0b2b74e917c9cdcf42eca5426e16e4fea5ae11ef2492435a6c2aef1"
+  inputs: [".aidev/runtime/Dockerfile"]
+
+issues:
+  intake_label: todo
+  taxonomy: ".aidev/labels.yaml"
+  decompose:
+    # `never` is where an external project starts: nothing marks work
+    # approved on this project's behalf until there is a track record.
+    auto_todo: never
+  # Reports about this project's work are filed against this project.
+  watcher_reports: self
+
+# Verification slots. Each binding is what this project genuinely runs for
+# that slot — never one selection repeated under seven names, which makes
+# seven gates report on the same evidence while claiming to check seven
+# different things.
+#
+# `.aidev/run-checks.sh <suite> <step>...`, junit under test-results/<suite>/ (see
+# .aidev/README.md). static = shellcheck + sqlfluff (report-only, as CI); install =
+# scripts/install_app.sh into the image's HAF database, twice (the second must skip);
+# unit = tests/authority/authority_test.sql + tests/jcs (seconds); e2e = the three
+# integration tests under the HAF harness, as CI's test_e2e (minutes). `static` and
+# `system` are unbound: AIDEV runs neither for a project. `coverage` repeats quick:
+# there is no coverage tooling for SQL, and preflight needs the slot bound.
+verification:
+  quick:
+    adapter: command
+    args: [".aidev/run-checks.sh", "quick", "static", "install", "unit"]
+    artifacts: ["test-results/quick/"]
+  full:
+    adapter: command
+    args: [".aidev/run-checks.sh", "full", "static", "install", "unit", "e2e"]
+    artifacts: ["test-results/full/"]
+  baseline:
+    adapter: command
+    args: [".aidev/run-checks.sh", "baseline", "install", "unit"]
+    artifacts: ["test-results/baseline/"]
+  canary:
+    adapter: command
+    args: [".aidev/run-checks.sh", "canary", "static", "install", "unit", "e2e"]
+    artifacts: ["test-results/canary/"]
+  coverage:
+    adapter: command
+    args: [".aidev/run-checks.sh", "coverage", "static", "install", "unit"]
+    artifacts: ["test-results/coverage/"]
+
+# Capability grants for target-side code. Empty until this project needs one.
+capabilities: []
