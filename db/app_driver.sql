@@ -173,7 +173,10 @@ BEGIN
   FOR __op IN
     SELECT ov.id, ov.block_num, (ov.body_value->>'json')::jsonb AS l2tx, b.created_at AS block_time
     FROM operations_view ov
-    JOIN blocks_view b ON b.num = ov.block_num
+    -- The range predicate is repeated on the blocks side: through the context view's
+    -- UNION the planner does not derive it from the join, and without it a range that
+    -- contains an op sorted all of hafd.blocks (65 s on mainnet) to find one created_at.
+    JOIN blocks_view b ON b.num = ov.block_num AND b.num BETWEEN _first_block AND _last_block
     WHERE ov.block_num BETWEEN _first_block AND _last_block
       AND ov.custom_json_type_id = __cj_type_id
     ORDER BY ov.id
