@@ -9,6 +9,11 @@
 
 SET search_path TO l2, hive, hafd, public;
 
+-- The verifier looks accounts up through the context's accounts_view, which shows a
+-- row only once its block_num (NULL counts as block 1) is within the context's
+-- processed range; on a fresh install the l2 context sits at block 0 and sees
+-- nothing, so put it at block 1 for the duration of the test (restored at the end).
+UPDATE hafd.contexts SET current_block_num = 1, irreversible_block = 1 WHERE name = 'l2';
 -- test accounts (ids well above any real account to avoid collision in a fresh DB)
 INSERT INTO hafd.accounts (id, name) VALUES
   (900001, 't_alice'), (900002, 't_bob'), (900003, 't_carol')
@@ -85,3 +90,4 @@ $$;
 -- cleanup test data
 DELETE FROM hafd.accounts WHERE id IN (900001,900002,900003);
 TRUNCATE l2.authority_threshold, l2.authority_key, l2.authority_account;
+UPDATE hafd.contexts SET current_block_num = 0, irreversible_block = 0 WHERE name = 'l2';
