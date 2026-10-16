@@ -17,9 +17,9 @@ variables:
   # branch and HAF_COMMIT to the matching HAF revision (a clone provides the
   # test-tools harness under tests/integration/haf-local-tools). Once the C funcs
   # are in develop, point HAF_TESTNET_IMAGE at the stock develop testnet image.
-  HAF_TESTNET_IMAGE: "registry.gitlab.syncad.com/hive/haf/testnet:2a593f5c"
+  HAF_TESTNET_IMAGE: "registry.gitlab.syncad.com/hive/haf/testnet:6f476cfd"
   #HAF_COMMIT: "develop"
-  HAF_COMMIT: "efrias/l2-framework"
+  HAF_COMMIT: "develop"
 
 include:
 - template: Workflows/Branch-Pipelines.gitlab-ci.yml
