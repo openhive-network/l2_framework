@@ -67,7 +67,8 @@ step_e2e() {
         COMPRESS_BLOCK_LOG_PATH=/home/hived/bin/compress_block_log DB_URL="$db_url"
     cd "$harness" || return 1
     poetry run pytest -p no:cacheprovider -o addopts= --junitxml="$out/e2e.xml" \
-        "$apps/test_l2_notes.py" "$apps/test_authority_tracking.py" "$apps/test_verify_authority_oracle.py"
+        "$apps/test_l2_notes.py" "$apps/test_authority_tracking.py" "$apps/test_verify_authority_oracle.py" \
+        "$apps/test_register_app_custom_json_id.py"
 }
 
 for s in ${L2_CHECK_STEPS:?L2_CHECK_STEPS must list the steps}; do

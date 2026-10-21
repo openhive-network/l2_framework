@@ -50,7 +50,15 @@ signatures bind exact values and standard JCS libraries interoperate).
   recursive authority verifier (`l2.check_authority(... as_of_block ...)`); and the
   schema-parameterized framework helpers consumer apps call.
 - **Consumer apps** (e.g. the bundled `l2_notes` test app) keep their own loop and
-  business tables and call the framework's verifier/helpers.
+  business tables and call the framework's verifier/helpers. A consumer registers
+  with `l2.register_app(_context, _depends_on, _process_procedure, _schema, _app_id)`;
+  unless it defines its own `<schema>.process_blocks(hive.blocks_range)`, one is
+  generated that listens on `_app_id` if given, else on whatever
+  `<schema>.custom_json_id()` returns at run time if that zero-argument function
+  exists at registration, else on the context name. **An app that overrides its
+  custom_json id (e.g. a test namespace `x_test` installed in context `x`) must
+  either define `custom_json_id()` or pass `_app_id`** — otherwise it silently
+  processes nothing.
 - **HFM core additions** (in the `haf` repo): `hive.l2_transaction_digest` (JCS),
   `hive.l2_pubkey_to_bytea`; reuses existing `hive.pubkey_from_signature`.
 
