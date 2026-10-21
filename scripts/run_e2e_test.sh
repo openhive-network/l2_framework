@@ -77,7 +77,8 @@ docker exec "$CONTAINER" bash -lc '
   cd /haf_src/tests/integration/haf-local-tools
   poetry run pytest -p no:cacheprovider -o addopts= \
     --junitxml=/tmp/l2_e2e_report.xml \
-    "$APPS/test_l2_notes.py" "$APPS/test_authority_tracking.py" "$APPS/test_verify_authority_oracle.py"
+    "$APPS/test_l2_notes.py" "$APPS/test_authority_tracking.py" "$APPS/test_verify_authority_oracle.py" \
+    "$APPS/test_register_app_custom_json_id.py"
 '
 
 docker cp "$CONTAINER:/tmp/l2_e2e_report.xml" "${L2_FRAMEWORK_DIR}/l2_e2e_report.xml" 2>/dev/null || true
