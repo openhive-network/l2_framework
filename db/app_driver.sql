@@ -257,36 +257,58 @@ $$;
 --   process_blocks should pin search_path to the consumer schema so it runs correctly
 --   from a driver session (which has no app-specific search_path).
 -- _depends_on: registered application names this app must never run ahead of.
+-- _app_id: the custom_json id the generated process_blocks listens on. When NULL, a
+--   zero-argument <schema>.custom_json_id() present at registration is called on every
+--   range (so a reinstall under another id needs no re-registration); without it the id
+--   is the context name. An app whose custom_json id differs from its context name must
+--   therefore define custom_json_id() or pass _app_id. Unused when process_blocks is
+--   the consumer's own.
 -- Idempotent; run it from the install script (after the framework is installed and the
 -- dependencies are registered).
+DROP FUNCTION IF EXISTS l2.register_app(hive.context_name, hive.context_name[], TEXT, TEXT);
 CREATE OR REPLACE FUNCTION l2.register_app(
     _context           hive.context_name,
     _depends_on        hive.context_name[] DEFAULT ARRAY['l2']::hive.context_name[],
     _process_procedure TEXT DEFAULT NULL,
-    _schema            TEXT DEFAULT NULL
+    _schema            TEXT DEFAULT NULL,
+    _app_id            TEXT DEFAULT NULL
 )
 RETURNS VOID
 LANGUAGE plpgsql
 AS $$
 DECLARE
-  __schema TEXT := COALESCE(_schema, _context::TEXT);
-  __proc   TEXT := _process_procedure;
-  __dep    TEXT;
+  __schema  TEXT := COALESCE(_schema, _context::TEXT);
+  __proc    TEXT := _process_procedure;
+  __id_expr TEXT;
+  __id_src  TEXT;
+  __dep     TEXT;
 BEGIN
   IF __proc IS NULL THEN
     __proc := format('%I.process_blocks', __schema);
     IF to_regprocedure(__proc || '(hive.blocks_range)') IS NULL THEN
+      IF _app_id IS NOT NULL THEN
+        __id_expr := quote_literal(_app_id);
+        __id_src  := format('_app_id %L', _app_id);
+      ELSIF to_regprocedure(format('%I.custom_json_id()', __schema)) IS NOT NULL THEN
+        __id_expr := format('%I.custom_json_id()::TEXT', __schema);
+        __id_src  := format('%I.custom_json_id(), resolved per range', __schema);
+      ELSE
+        __id_expr := quote_literal(_context::TEXT);
+        __id_src  := format('the context name %L', _context::TEXT);
+      END IF;
       EXECUTE format($p$
         CREATE PROCEDURE %I.process_blocks(_block_range hive.blocks_range)
         LANGUAGE plpgsql
         SET search_path TO %I, l2, hive, hafd, public
         AS $b$
         BEGIN
-          PERFORM l2.process_block_range(%L, _block_range.first_block, _block_range.last_block);
+          PERFORM l2.process_block_range(%s, _block_range.first_block, _block_range.last_block, %L);
         END
         $b$
-      $p$, __schema, __schema, _context::TEXT);
-      RAISE NOTICE 'l2.register_app: created %(hive.blocks_range)', __proc;
+      $p$, __schema, __schema, __id_expr, __schema);
+      RAISE NOTICE 'l2.register_app: created %(hive.blocks_range); custom_json id from %', __proc, __id_src;
+    ELSIF _app_id IS NOT NULL THEN
+      RAISE NOTICE 'l2.register_app: %(hive.blocks_range) already exists; _app_id % is not used', __proc, _app_id;
     END IF;
   END IF;
 
