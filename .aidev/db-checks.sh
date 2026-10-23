@@ -68,7 +68,7 @@ step_e2e() {
     cd "$harness" || return 1
     poetry run pytest -p no:cacheprovider -o addopts= --junitxml="$out/e2e.xml" \
         "$apps/test_l2_notes.py" "$apps/test_authority_tracking.py" "$apps/test_verify_authority_oracle.py" \
-        "$apps/test_register_app_custom_json_id.py"
+        "$apps/test_register_app_custom_json_id.py" "$apps/test_l2_apply_signer_keys.py"
 }
 
 for s in ${L2_CHECK_STEPS:?L2_CHECK_STEPS must list the steps}; do

@@ -59,6 +59,15 @@ signatures bind exact values and standard JCS libraries interoperate).
   custom_json id (e.g. a test namespace `x_test` installed in context `x`) must
   either define `custom_json_id()` or pass `_app_id`** — otherwise it silently
   processes nothing.
+- **Consumer callbacks:** `<schema>.l2_op_authority(op JSONB)` returns the
+  (account, role, alt_group) requirements of an operation, and
+  `<schema>.l2_apply(op JSONB, block_num INT, signer_keys BYTEA[])` (recommended)
+  applies an authorized one. `signer_keys` is `l2.recovered_keys` of the
+  transaction: the 33-byte compressed signer keys, one per signature, in signature
+  order. `l2_op_authority` still decides *whether* the transaction is authorized;
+  `signer_keys` only tells the app *who* signed it (e.g. "a posting key may remove
+  only itself"). The older `l2_apply(op JSONB, block_num INT)` is still called for
+  apps that define only that form; the driver picks the arity once per block range.
 - **HFM core additions** (in the `haf` repo): `hive.l2_transaction_digest` (JCS),
   `hive.l2_pubkey_to_bytea`; reuses existing `hive.pubkey_from_signature`.
 

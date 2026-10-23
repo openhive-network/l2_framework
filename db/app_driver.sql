@@ -15,8 +15,14 @@
 --          allowed to edit an authority); a NULL alt_group is its own required group.
 --          So all-required is the default (distinct/NULL groups) and "X OR Y" uses a
 --          shared alt_group. RAISE for an unknown/invalid operation (-> 'rejected').
---   <app>.l2_apply(op JSONB, block_num INT) RETURNS VOID
---       -- apply one already-authorized operation to the app's own tables.
+--   <app>.l2_apply(op JSONB, block_num INT, signer_keys BYTEA[]) RETURNS VOID
+--       -- apply one already-authorized operation to the app's own tables. signer_keys
+--          is l2.recovered_keys of the transaction (33-byte compressed keys, one per
+--          signature, in signature order): l2_op_authority decides WHETHER the tx is
+--          authorized; signer_keys only tells the app WHO signed it (e.g. "a posting
+--          key may remove only itself"). The two-argument form
+--          l2_apply(op JSONB, block_num INT) is still accepted for apps that do not
+--          care; the three-argument form wins when both exist.
 -- registers itself at install with l2.register_app('<app>', ARRAY['l2', ...]) and
 -- either runs the classic loop, CALL l2.app_main('<app>'::hive.context_name, <max_block>),
 -- or is moved by the generic HAF block-processing driver (haf_app_driver.py --app <app>).
@@ -27,17 +33,32 @@
 -- l2_* tables, and its l2_op_authority/l2_apply resolve unqualified -- no per-call
 -- dynamic SQL. Framework objects are schema-qualified (l2./hive./hafd.).
 
+-- Whether the l2_apply the driver's unqualified call resolves to (the consumer schema
+-- is first on search_path) is the three-argument (op, block_num, signer_keys) form.
+CREATE OR REPLACE FUNCTION l2.app_apply_takes_signers()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+AS $$
+  SELECT to_regprocedure('l2_apply(jsonb, integer, bytea[])') IS NOT NULL
+$$;
+
 -- Process one L2 transaction. _multipart_id NULL => a whole single-op-carrying tx
 -- (authorization shortfall is terminal 'auth_failed'); non-NULL => an assembled
 -- multi-part tx (a shortfall is PENDING -- left buffered, retried as more
 -- parts/signatures arrive -- and any terminal outcome clears the buffer).
+-- _apply_with_signers: whether the app's l2_apply is the three-argument
+-- (op, block_num, signer_keys) form; NULL resolves it here (l2.process_block_range
+-- resolves it once per range and passes it in).
+DROP FUNCTION IF EXISTS l2.process_l2_transaction(TEXT, BIGINT, INT, TIMESTAMP, JSONB, TEXT);
 CREATE OR REPLACE FUNCTION l2.process_l2_transaction(
     _app         TEXT,
     _op_id       BIGINT,
     _block_num   INT,
     _block_time  TIMESTAMP,
     _l2tx        JSONB,
-    _multipart_id TEXT DEFAULT NULL
+    _multipart_id TEXT DEFAULT NULL,
+    _apply_with_signers BOOLEAN DEFAULT NULL
 )
 RETURNS VOID
 LANGUAGE plpgsql
@@ -50,6 +71,7 @@ DECLARE
   __op         JSONB;
   __authorized BOOLEAN := TRUE;
   __terminal   BOOLEAN := (_multipart_id IS NULL);
+  __with_signers BOOLEAN := COALESCE(_apply_with_signers, l2.app_apply_takes_signers());
 BEGIN
   -- 1. parse / validate the envelope
   BEGIN
@@ -128,7 +150,11 @@ BEGIN
   --    rather than aborting the whole block batch.
   BEGIN
     FOR __op IN SELECT * FROM jsonb_array_elements(__env.operations) LOOP
-      PERFORM l2_apply(__op, _block_num);
+      IF __with_signers THEN
+        PERFORM l2_apply(__op, _block_num, __keys);
+      ELSE
+        PERFORM l2_apply(__op, _block_num);
+      END IF;
     END LOOP;
   EXCEPTION WHEN OTHERS THEN
     INSERT INTO l2_receipts(l1_op_id, block_num, digest, status, error)
@@ -161,6 +187,7 @@ DECLARE
   __block_time TIMESTAMP;
   __op         RECORD;
   __full       JSONB;
+  __with_signers BOOLEAN := l2.app_apply_takes_signers();
 BEGIN
   IF __cj_type_id IS NULL THEN
     RETURN;   -- no such custom_json has appeared on-chain yet
@@ -185,10 +212,11 @@ BEGIN
       __full := l2.multipart_ingest(__schema, __op.l2tx, __op.id, __op.block_time);
       IF __full IS NOT NULL THEN
         PERFORM l2.process_l2_transaction(_app, __op.id, __op.block_num, __op.block_time,
-                                          __full, __op.l2tx->'multipart'->>'id');
+                                          __full, __op.l2tx->'multipart'->>'id', __with_signers);
       END IF;
     ELSE
-      PERFORM l2.process_l2_transaction(_app, __op.id, __op.block_num, __op.block_time, __op.l2tx, NULL);
+      PERFORM l2.process_l2_transaction(_app, __op.id, __op.block_num, __op.block_time, __op.l2tx, NULL,
+                                        __with_signers);
     END IF;
   END LOOP;
 END

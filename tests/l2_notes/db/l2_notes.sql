@@ -76,6 +76,12 @@ END
 $$;
 
 -- Apply one already-authorized operation to the note store.
+-- New apps should prefer the three-argument form
+--   l2_apply(_op JSONB, _block_num INT, _signer_keys BYTEA[])
+-- which also receives the transaction's recovered signer keys (in signature order).
+-- l2_op_authority still decides WHETHER an op is authorized; signer_keys only says
+-- WHO signed it. l2_notes needs neither, and keeps the two-argument form so that the
+-- framework's fallback for it stays tested.
 CREATE OR REPLACE FUNCTION l2_apply(_op JSONB, _block_num INT)
 RETURNS VOID
 LANGUAGE plpgsql
