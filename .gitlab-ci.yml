@@ -17,7 +17,9 @@ variables:
   # branch and HAF_COMMIT to the matching HAF revision (a clone provides the
   # test-tools harness under tests/integration/haf-local-tools). Once the C funcs
   # are in develop, point HAF_TESTNET_IMAGE at the stock develop testnet image.
-  HAF_TESTNET_IMAGE: "registry.gitlab.syncad.com/hive/haf/testnet:6f476cfd"
+  # The v-l2-… tag survives hive/haf's registry cleanup (sha-named tags are deleted after
+  # 7 days; this is the same manifest the former testnet:6f476cfd named).
+  HAF_TESTNET_IMAGE: "registry.gitlab.syncad.com/hive/haf/testnet:v-l2-6f476cfd"
   #HAF_COMMIT: "develop"
   HAF_COMMIT: "develop"
 
