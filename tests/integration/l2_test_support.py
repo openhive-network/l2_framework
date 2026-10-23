@@ -10,6 +10,7 @@ import os
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any, Callable
 
 from sqlalchemy.sql import text
 
@@ -41,7 +42,7 @@ def advance_and_drive(init_node, haf_node, n: int = 3) -> int:
     return head
 
 
-def signer(wallet):
+def signer(wallet: Any) -> Callable[[str, str], str]:
     """sign_digest(digest_hex, public_key) -> signature_hex via the wallet beekeeper."""
     from test_tools.__private.user_handles.get_implementation import get_implementation
     from test_tools.__private.wallet.wallet import Wallet
