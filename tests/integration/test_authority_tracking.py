@@ -101,8 +101,9 @@ def test_authority_tracking(haf_node):
 
     advance_and_drive(init_node, haf_node, 4)
 
-    # every role of every account must match hived exactly
-    for account in ("alice", "bob", "carol", "dave"):
+    # every role of every account must match hived exactly, including the genesis
+    # accounts whose authorities have no members at all
+    for account in ("alice", "bob", "carol", "dave", "miners", "null", "temp"):
         for role in ROLES:
             assert_role_matches(session, init_node, account, role)
 
