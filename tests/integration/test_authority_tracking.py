@@ -49,7 +49,7 @@ def l2_authority(session, account, role):
     return thr, keys, accts
 
 
-def assert_role_matches(session, node, account, role):
+def assert_role_matches(session, node, account, role) -> None:
     h_thr, h_keys, h_accts = hived_authority(node, account, role)
     l_thr, l_keys, l_accts = l2_authority(session, account, role)
     assert l_thr == h_thr, f"{account}/{role} threshold: l2={l_thr} hived={h_thr}"
@@ -61,7 +61,7 @@ def assert_role_matches(session, node, account, role):
     assert l_accts == h_accts_id, f"{account}/{role} account_auths: l2={l_accts} hived={h_accts_id}"
 
 
-def test_authority_tracking(haf_node):
+def test_authority_tracking(haf_node) -> None:
     init_node = tt.InitNode()
     apply_block_log_type_to_monolithic_workaround(init_node)
     init_node.run()
