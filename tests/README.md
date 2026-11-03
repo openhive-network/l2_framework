@@ -10,6 +10,12 @@
   (a key validates before a rotation but not after), multisig, account→account
   redirection, cycle/depth guards. Seeds the temporal tables + `hafd.accounts`
   directly with synthetic keys (no crypto needed to exercise the algorithm).
+- `authority/install_5m.sql` + `run_l2.sql` + `check_5m_reference.sql` — syncs the
+  temporal authority tables to block 5,000,000 on a 5M HAF database and checks them
+  against a stored reference (row counts, account counts and a content hash of the
+  current rows), captured where the retired live comparison against HAF's removed
+  KEYAUTH state provider (`diff_vs_keyauth.sql`) passed. `install_full.sql` +
+  `run_l2_full.sql` sync the full chain, which has no stored reference.
 - `integration/test_l2_notes.py` — end-to-end: spin a HAF node, install the
   framework + `l2_notes`, create L1 accounts, broadcast signed `custom_json` L2
   transactions, run both app loops, and assert the `notes` table + receipts for
