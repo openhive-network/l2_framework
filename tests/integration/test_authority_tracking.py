@@ -7,8 +7,9 @@ accounts' actual authorities as reported by hived (database_api.find_accounts) f
 every role -- and that a key rotation is versioned correctly (old key valid as of
 its block, superseded afterward).
 
-This is the fast, self-contained CI complement to the full-chain mainnet-replay diff
-against the legacy KEYAUTH provider: it guards the keyauth-replacement on live ops.
+This is the fast, self-contained CI complement to the stored 5M mainnet authority
+reference check (tests/authority/check_5m_reference.sql): it guards the
+keyauth-replacement on live ops.
 """
 from __future__ import annotations
 

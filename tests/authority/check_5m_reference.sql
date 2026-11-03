@@ -12,8 +12,10 @@
 -- Per table it checks the total and current (valid_to IS NULL) row counts, the
 -- number of accounts, and an md5 over the current rows' content — the part the
 -- KEYAUTH comparison verified. Accounts are hashed by name, not by HAF's account
--- id. A deliberate change to update_authorities that alters these values must
--- recapture the reference (run this script and copy the `actual` values).
+-- id, and sorted by name under COLLATE "C" so the hash does not depend on the
+-- database's collation (a linguistic collation ignores '-' and '.' in names at the
+-- first sort level). A deliberate change to update_authorities that alters these
+-- values must recapture the reference (run this script and copy the `actual` values).
 --   psql "$DB" -f tests/authority/check_5m_reference.sql
 -- Raises on any mismatch, so ON_ERROR_STOP makes the script fail.
 \set ON_ERROR_STOP on
@@ -25,7 +27,7 @@ SELECT 'authority_threshold' AS tbl,
        count(*) AS current_rows,
        count(DISTINCT t.account_id) AS accounts,
        md5(string_agg(concat_ws('|', a.name, t.role, t.weight_threshold), E'\n'
-                      ORDER BY a.name, t.role)) AS current_md5
+                      ORDER BY a.name COLLATE "C", t.role)) AS current_md5
 FROM l2.authority_threshold t JOIN hafd.accounts a ON a.id = t.account_id
 WHERE t.valid_to IS NULL
 UNION ALL
@@ -34,7 +36,7 @@ SELECT 'authority_key',
        count(*),
        count(DISTINCT k.account_id),
        md5(string_agg(concat_ws('|', a.name, k.role, encode(k.public_key, 'hex'), k.weight), E'\n'
-                      ORDER BY a.name, k.role, k.public_key))
+                      ORDER BY a.name COLLATE "C", k.role, k.public_key))
 FROM l2.authority_key k JOIN hafd.accounts a ON a.id = k.account_id
 WHERE k.valid_to IS NULL
 UNION ALL
@@ -43,7 +45,7 @@ SELECT 'authority_account',
        count(*),
        count(DISTINCT r.account_id),
        md5(string_agg(concat_ws('|', a.name, r.role, ref.name, r.weight), E'\n'
-                      ORDER BY a.name, r.role, ref.name))
+                      ORDER BY a.name COLLATE "C", r.role, ref.name COLLATE "C"))
 FROM l2.authority_account r
 JOIN hafd.accounts a ON a.id = r.account_id
 JOIN hafd.accounts ref ON ref.id = r.ref_account_id
