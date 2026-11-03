@@ -1,4 +1,5 @@
--- Unit tests for the recursive authority verifier (l2.check_authority).
+-- Unit tests for the recursive authority verifier (l2.check_authority), plus the
+-- genesis authorities update_authorities tracks for member-less genesis accounts.
 --
 -- Seeds the temporal authority tables + hafd.accounts directly with SYNTHETIC
 -- keys (arbitrary bytea), so the recursive algorithm — keys-first, weighted
@@ -127,8 +128,44 @@ BEGIN
 END
 $$;
 
+-- Genesis tracking (update_authorities over block 1): hived's init_genesis gives
+-- 'miners' and 'null' the impossible owner/active/posting authority {threshold 1,
+-- no members} and 'temp' {threshold 0, no members}. Every one of them must end up
+-- with exactly one current threshold row per role, matching hived. The accounts
+-- are added (ids 9000xx) only where the database does not already have them.
+TRUNCATE l2.authority_threshold, l2.authority_key, l2.authority_account;
+INSERT INTO hafd.accounts (id, name) VALUES (900020, 'miners'), (900021, 'null'), (900022, 'temp')
+ON CONFLICT (name) DO NOTHING;
+SELECT l2.update_authorities(1, 1);
+
+DO $$
+DECLARE
+  _acct TEXT; _role l2.authority_role; _expected INT; _n INT; _thr INT;
+BEGIN
+  FOR _acct, _expected IN VALUES ('miners', 1), ('null', 1), ('temp', 0) LOOP
+    FOREACH _role IN ARRAY ARRAY['owner', 'active', 'posting']::l2.authority_role[] LOOP
+      SELECT count(*), max(t.weight_threshold) INTO _n, _thr
+      FROM l2.authority_threshold t JOIN hafd.accounts a ON a.id = t.account_id
+      WHERE a.name = _acct AND t.role = _role AND t.valid_to IS NULL;
+      IF _n <> 1 OR _thr <> _expected THEN
+        RAISE EXCEPTION 'genesis %/%: % current threshold rows (threshold %), expected one with threshold %',
+                        _acct, _role, _n, _thr, _expected;
+      END IF;
+      IF EXISTS (SELECT 1 FROM l2.authority_key k JOIN hafd.accounts a ON a.id = k.account_id
+                 WHERE a.name = _acct AND k.role = _role AND k.valid_to IS NULL)
+      OR EXISTS (SELECT 1 FROM l2.authority_account r JOIN hafd.accounts a ON a.id = r.account_id
+                 WHERE a.name = _acct AND r.role = _role AND r.valid_to IS NULL) THEN
+        RAISE EXCEPTION 'genesis %/%: hived gives this authority no members', _acct, _role;
+      END IF;
+    END LOOP;
+  END LOOP;
+  RAISE NOTICE 'genesis authority tracking: ALL CHECKS PASSED';
+END
+$$;
+
 -- cleanup test data
 DELETE FROM hafd.accounts WHERE id IN (900001,900002,900003,900004,900005,
-                                       900010,900011,900012,900013,900014,900015);
+                                       900010,900011,900012,900013,900014,900015,
+                                       900020,900021,900022);
 TRUNCATE l2.authority_threshold, l2.authority_key, l2.authority_account;
 UPDATE hafd.contexts SET current_block_num = 0, irreversible_block = 0 WHERE name = 'l2';
