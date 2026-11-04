@@ -10,15 +10,21 @@
 -- ---------------------------------------------------------------------------
 -- Role enum: the L1 authority roles we track. (Custom L2 roles are added later;
 -- we deliberately define our own type rather than depend on hafd.key_type, since
--- this app is meant to supersede that subsystem.)
+-- this app is meant to supersede that subsystem.) witness_signing is a witness's
+-- block-signing key, stored as a 1-of-1 key authority (see authority_tracking.sql).
 -- ---------------------------------------------------------------------------
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'authority_role') THEN
-    CREATE TYPE authority_role AS ENUM ('owner', 'active', 'posting', 'memo');
+    CREATE TYPE authority_role AS ENUM ('owner', 'active', 'posting', 'memo', 'witness_signing');
   END IF;
 END
 $$;
+-- Upgrade path for databases installed before witness_signing existed (a no-op on a
+-- fresh install). Top-level, not in the DO block, so the value is committed before
+-- the files installed after this one use it. Their witness_signing history is only
+-- filled by a resync from genesis.
+ALTER TYPE authority_role ADD VALUE IF NOT EXISTS 'witness_signing';
 
 -- ---------------------------------------------------------------------------
 -- Context + tables
