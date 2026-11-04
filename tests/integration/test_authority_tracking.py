@@ -7,8 +7,9 @@ accounts' actual authorities as reported by hived (database_api.find_accounts) f
 every role -- and that a key rotation is versioned correctly (old key valid as of
 its block, superseded afterward).
 
-This is the fast, self-contained CI complement to the full-chain mainnet-replay diff
-against the legacy KEYAUTH provider: it guards the keyauth-replacement on live ops.
+This is the fast, self-contained CI complement to the stored 5M mainnet authority
+reference check (tests/authority/check_5m_reference.sql): it guards the
+keyauth-replacement on live ops.
 """
 from __future__ import annotations
 
@@ -49,7 +50,7 @@ def l2_authority(session, account, role):
     return thr, keys, accts
 
 
-def assert_role_matches(session, node, account, role):
+def assert_role_matches(session, node, account, role) -> None:
     h_thr, h_keys, h_accts = hived_authority(node, account, role)
     l_thr, l_keys, l_accts = l2_authority(session, account, role)
     assert l_thr == h_thr, f"{account}/{role} threshold: l2={l_thr} hived={h_thr}"
@@ -61,7 +62,7 @@ def assert_role_matches(session, node, account, role):
     assert l_accts == h_accts_id, f"{account}/{role} account_auths: l2={l_accts} hived={h_accts_id}"
 
 
-def test_authority_tracking(haf_node):
+def test_authority_tracking(haf_node) -> None:
     init_node = tt.InitNode()
     apply_block_log_type_to_monolithic_workaround(init_node)
     init_node.run()
@@ -101,8 +102,9 @@ def test_authority_tracking(haf_node):
 
     advance_and_drive(init_node, haf_node, 4)
 
-    # every role of every account must match hived exactly
-    for account in ("alice", "bob", "carol", "dave"):
+    # every role of every account must match hived exactly, including the genesis
+    # accounts whose authorities have no members at all
+    for account in ("alice", "bob", "carol", "dave", "miners", "null", "temp"):
         for role in ROLES:
             assert_role_matches(session, init_node, account, role)
 
