@@ -14,6 +14,11 @@
   witness_set_properties / pow / shutdown_witness ops to check the `witness_signing`
   versions; the new_signing_key and witness-creating pow checks need a HAF with
   haf#436 and are skipped, with a WARNING, on an older one.
+- `authority/early_block_processing_test.sql` — the install opted the `l2` context
+  into HAF early block processing, and under a simulated keep-monotonic massive sync
+  (rolled back) HAF delivers blocks to it before `hive.is_instance_ready()` and
+  `process_blocks` reads no hafd table through a deferred index. Skipped on a HAF
+  without `hive.app_context_set_early_block_processing`.
 - `authority/install_5m.sql` + `run_l2.sql` + `check_5m_reference.sql` — syncs the
   temporal authority tables to block 5,000,000 on a 5M HAF database and checks them
   against a stored reference (row counts, account counts and a content hash of the

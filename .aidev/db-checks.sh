@@ -42,6 +42,11 @@ step_install() {
     psql "$db_url" -v ON_ERROR_STOP=on -c "SET ROLE l2_framework_owner;
         CREATE FUNCTION l2.genesis_keyauths() RETURNS SETOF hafd.key_type_c_int_to_enum
         LANGUAGE sql STABLE AS 'SELECT * FROM hive.get_genesis_keyauths()';" || return 1
+    # The reinstall below must opt the context into early block processing again.
+    psql "$db_url" -v ON_ERROR_STOP=on -c "SET ROLE l2_framework_owner;
+        DO \$\$ BEGIN IF to_regproc('hive.app_context_set_early_block_processing') IS NOT NULL THEN
+          PERFORM hive.app_context_set_early_block_processing(ARRAY['l2']::hive.contexts_group, FALSE);
+        END IF; END \$\$;" || return 1
     # Reinstall over an installed framework (what a haf_api_node `up` does): it must
     # notice the context and skip, not fail.
     scripts/install_app.sh "--postgres-url=$db_url" > "$out/install-again.log" 2>&1 || {
@@ -50,10 +55,17 @@ step_install() {
         cat "$out/install-again.log"; echo "second install did not report the existing context"; return 1; }
     [ "$(psql "$db_url" -tA -c "SELECT to_regprocedure('l2.genesis_keyauths()') IS NULL")" = t ] || {
         echo "reinstall left l2.genesis_keyauths() in place"; return 1; }
+    [ "$(psql "$db_url" -tA -c "SELECT to_regproc('hive.app_context_set_early_block_processing') IS NULL
+        OR (SELECT early_block_processing FROM hafd.contexts WHERE name = 'l2')")" = t ] || {
+        echo "reinstall did not opt the l2 context into early block processing"; return 1; }
 }
 
 step_unit_authority() {
     psql "$db_url" -v ON_ERROR_STOP=on -f tests/authority/authority_test.sql
+}
+
+step_unit_early_block_processing() {
+    psql "$db_url" -v ON_ERROR_STOP=on -f tests/authority/early_block_processing_test.sql
 }
 
 step_unit_jcs() {
@@ -82,7 +94,8 @@ step_e2e() {
 for s in ${L2_CHECK_STEPS:?L2_CHECK_STEPS must list the steps}; do
     case "$s" in
         install) run install step_install ;;
-        unit) run unit-authority step_unit_authority; run unit-jcs step_unit_jcs ;;
+        unit) run unit-authority step_unit_authority; run unit-early-block-processing step_unit_early_block_processing
+              run unit-jcs step_unit_jcs ;;
         e2e) run e2e step_e2e ;;
         *) echo "unknown step: $s" >&2; status=1 ;;
     esac

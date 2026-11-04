@@ -25,6 +25,14 @@
 -- pow semantics (matching hived's evaluators): a pow/pow2 op changes an account's
 -- owner/active/posting/memo authorities only when it creates the account, and its
 -- witness signing key only when it creates the witness (see step 2).
+--
+-- The context opts into HAF early block processing (l2_framework_app.sql), so
+-- update_authorities runs while hived replays with psql-massive-index-policy=
+-- keep-monotonic and may read hafd tables only through the indexes that policy keeps
+-- (hafd.indexes_constraints.massive_sync_class = 'keep'): operations by block range,
+-- accounts by name and id. A step that needs a deferred index (e.g. operations by
+-- op_type_id, hive_operations_op_type_id_block_num) must first wait for it with
+-- hive.wait_for_core_indexes.
 
 -- mainnet hardfork blocks at which authorities were patched (see keyauth.sql)
 CREATE OR REPLACE FUNCTION hf_fix_block(_hf INT)
