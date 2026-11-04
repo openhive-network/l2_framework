@@ -36,12 +36,20 @@ run() {  # name command...
 
 step_install() {
     scripts/install_app.sh "--postgres-url=$db_url" || return 1
+    [ "$(psql "$db_url" -tA -c "SELECT to_regprocedure('l2.genesis_keyauths()') IS NULL")" = t ] || {
+        echo "fresh install created l2.genesis_keyauths()"; return 1; }
+    # Plant the function pre-#8 installs carry; the reinstall below must drop it.
+    psql "$db_url" -v ON_ERROR_STOP=on -c "SET ROLE l2_framework_owner;
+        CREATE FUNCTION l2.genesis_keyauths() RETURNS SETOF hafd.key_type_c_int_to_enum
+        LANGUAGE sql STABLE AS 'SELECT * FROM hive.get_genesis_keyauths()';" || return 1
     # Reinstall over an installed framework (what a haf_api_node `up` does): it must
     # notice the context and skip, not fail.
     scripts/install_app.sh "--postgres-url=$db_url" > "$out/install-again.log" 2>&1 || {
         cat "$out/install-again.log"; echo "second install failed"; return 1; }
     grep -q 'already exists' "$out/install-again.log" || {
         cat "$out/install-again.log"; echo "second install did not report the existing context"; return 1; }
+    [ "$(psql "$db_url" -tA -c "SELECT to_regprocedure('l2.genesis_keyauths()') IS NULL")" = t ] || {
+        echo "reinstall left l2.genesis_keyauths() in place"; return 1; }
 }
 
 step_unit_authority() {
