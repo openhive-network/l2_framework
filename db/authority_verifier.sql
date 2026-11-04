@@ -121,7 +121,7 @@ BEGIN
   END IF;
 
   IF __method = 'hive' THEN
-    IF _role NOT IN ('owner', 'active', 'posting', 'memo') THEN
+    IF _role NOT IN ('owner', 'active', 'posting', 'memo', 'witness_signing') THEN
       RETURN FALSE;
     END IF;
     RETURN check_authority(__id, _role::authority_role, _signer_keys, _as_of_block, _max_depth);
