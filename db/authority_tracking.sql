@@ -11,17 +11,57 @@
 -- old provider — but store the results as versioned intervals [valid_from, valid_to)
 -- instead of overwriting. Source coverage mirrors state_providers/keyauth.sql:
 -- genesis (block 1), the hardfork fixups at their (mainnet) blocks, pow/pow2, and
--- the normal authority-changing account ops. WITNESS_SIGNING keys are intentionally
--- not tracked (irrelevant to second-layer user signing).
+-- the normal authority-changing account ops.
 --
--- pow semantics (matching the provider): a pow op for an account's FIRST-ever
--- authority block creates the account (all roles); a pow op for an already-existing
--- account updates only its ACTIVE authority.
+-- Witness block-signing keys are tracked too, as role witness_signing: a 1-of-1 key
+-- authority holding the key the witness signs blocks with, versioned at every
+-- witness_update, witness_set_properties, witness-creating pow/pow2 and
+-- shutdown_witness. A disabled witness (signing key set to the null public key, by
+-- the witness or by hived's HF14-HF20 missed-block shutdown) gets a version whose
+-- single key is null_public_key(), so "disabled as of block N" is a key lookup. No
+-- signature recovers to the null key, so check_authority never accepts it — like
+-- hived, which does not let a disabled witness produce blocks.
+--
+-- pow semantics (matching hived's evaluators): a pow/pow2 op changes an account's
+-- owner/active/posting/memo authorities only when it creates the account, and its
+-- witness signing key only when it creates the witness (see step 2).
 
 -- mainnet hardfork blocks at which authorities were patched (see keyauth.sql)
 CREATE OR REPLACE FUNCTION hf_fix_block(_hf INT)
 RETURNS INT LANGUAGE sql IMMUTABLE AS $$
   SELECT CASE _hf WHEN 9 THEN 3202773 WHEN 21 THEN 35921786 WHEN 24 THEN 47797680 END;
+$$;
+
+-- Genesis (block 1) authorities as hived's init_genesis created them. HAF's
+-- hive.get_genesis_keyauths() emits only a MEMO row for 'miners' and 'null', but
+-- hived gives both the impossible owner/active/posting authority {threshold 1, no
+-- members}; without them those accounts would have no authority rows at all.
+-- Supply each missing (account, role) as a member-less row (the shape HAF already
+-- uses for 'temp'), and only where HAF does not emit it, so a fixed HAF
+-- (hive/haf#425) wins.
+CREATE OR REPLACE FUNCTION genesis_keyauths()
+RETURNS SETOF hafd.key_type_c_int_to_enum
+LANGUAGE sql STABLE AS $$
+  WITH haf AS (SELECT * FROM hive.get_genesis_keyauths())
+  SELECT * FROM haf
+  UNION ALL
+  SELECT a.account_name, k.key_kind, NULL::BYTEA, NULL::TEXT, 1, 0
+  FROM (VALUES ('miners'), ('null')) a(account_name)
+  CROSS JOIN (VALUES ('OWNER'::hafd.key_type), ('ACTIVE'), ('POSTING')) k(key_kind)
+  WHERE NOT EXISTS (SELECT 1 FROM haf h WHERE h.account_name = a.account_name AND h.key_kind = k.key_kind)
+  UNION ALL
+  -- init_genesis also creates the initminer witness, signing with the init key (its
+  -- owner key); HAF emits no WITNESS_SIGNING genesis row for it.
+  SELECT h.account_name, 'WITNESS_SIGNING'::hafd.key_type, h.key_auth, NULL::TEXT, 1, 1
+  FROM haf h
+  WHERE h.account_name = 'initminer' AND h.key_kind = 'OWNER' AND h.key_auth IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM haf w WHERE w.account_name = 'initminer' AND w.key_kind = 'WITNESS_SIGNING');
+$$;
+
+-- hived's public_key_type(): the signing key of a disabled witness.
+CREATE OR REPLACE FUNCTION null_public_key()
+RETURNS BYTEA LANGUAGE sql IMMUTABLE AS $$
+  SELECT decode(repeat('00', 33), 'hex');
 $$;
 
 CREATE OR REPLACE FUNCTION update_authorities(
@@ -37,6 +77,9 @@ BEGIN
   -- 1. All authority-change events in the range, from every source, tagged with
   --    their block, an in-block ordering key (op_seq), and whether they came from
   --    a pow op (which needs the new-vs-existing filter in step 2).
+  --    witness_signing is normalized to threshold 1 / key weight 1: a block-signing
+  --    key signs alone, and witness_update's keyauth carries 0/0, which would make
+  --    check_authority accept any signer.
   CREATE TEMP TABLE __events ON COMMIT DROP AS
   WITH op_types AS (
     SELECT ot.id, ot.name FROM hafd.operation_types ot WHERE ot.name IN (
@@ -47,14 +90,17 @@ BEGIN
       'hive::protocol::account_update2_operation',
       'hive::protocol::recover_account_operation',
       'hive::protocol::pow_operation',
-      'hive::protocol::pow2_operation'
+      'hive::protocol::pow2_operation',
+      'hive::protocol::witness_update_operation',
+      'hive::protocol::witness_set_properties_operation',
+      'hive::protocol::shutdown_witness_operation'
     )
   ),
   raw AS (
     -- genesis authorities at block 1
     SELECT g.account_name, g.key_kind, g.key_auth, g.account_auth, g.weight_threshold, g.w,
            1 AS block_num, 0::BIGINT AS op_seq, FALSE AS is_pow
-    FROM hive.get_genesis_keyauths() g
+    FROM genesis_keyauths() g
     WHERE _first_block <= 1 AND 1 <= _last_block
     UNION ALL
     -- hardfork fixups at their (mainnet) blocks, with a max in-block op_seq so they
@@ -75,29 +121,48 @@ BEGIN
     WHERE _first_block <= hf_fix_block(24) AND hf_fix_block(24) <= _last_block
     UNION ALL
     -- operation-carried authority changes
-    SELECT (hive.get_keyauths(ov.body::hafd.operation)).*,
+    SELECT k.*,
            ov.block_num, ov.id,
            (ot.name IN ('hive::protocol::pow_operation','hive::protocol::pow2_operation'))
     FROM operations_view ov
     JOIN op_types ot ON ot.id = ov.op_type_id
+    CROSS JOIN LATERAL (
+      SELECT * FROM hive.get_keyauths(ov.body::hafd.operation)
+      UNION ALL
+      -- hived nulls the signing key of a witness it shuts down; the virtual op that
+      -- reports it carries no keyauth, so record the null key here.
+      SELECT ov.body_value->>'owner', 'WITNESS_SIGNING'::hafd.key_type, null_public_key(), NULL::TEXT, 1, 1
+      WHERE ot.name = 'hive::protocol::shutdown_witness_operation'
+    ) k
     WHERE ov.block_num BETWEEN _first_block AND _last_block
   )
   SELECT account_name,
          lower(key_kind::TEXT)::authority_role AS role,
-         key_auth, account_auth, weight_threshold, w, block_num, op_seq, is_pow
-  FROM raw
-  WHERE key_kind <> 'WITNESS_SIGNING';
+         key_auth, account_auth,
+         CASE WHEN key_kind = 'WITNESS_SIGNING' THEN 1 ELSE weight_threshold END AS weight_threshold,
+         CASE WHEN key_kind = 'WITNESS_SIGNING' AND key_auth IS NOT NULL THEN 1 ELSE w END AS w,
+         block_num, op_seq, is_pow
+  FROM raw;
 
   IF NOT EXISTS (SELECT 1 FROM __events) THEN
     RETURN;
   END IF;
 
-  -- 2. Apply the pow/pow2 new-account filter: a pow or pow2 op modifies authority
-  --    ONLY when it creates the account (hived pow_evaluator/pow2_evaluator: for an
-  --    already-existing account the op does not touch authority at all — it merely
-  --    asserts the active key). So keep a pow event only at the account's
-  --    earliest-ever authority block (= its creation). "earliest-ever" combines
-  --    this batch's events with already-stored history.
+  -- 2. Apply the pow/pow2 creation filter, separately for the account's
+  --    owner/active/posting/memo authorities and for its witness signing key:
+  --    - owner/active/posting/memo: a pow or pow2 op modifies them ONLY when it
+  --      creates the account (hived pow_evaluator/pow2_evaluator: for an
+  --      already-existing account the op does not touch authority at all — it merely
+  --      asserts the active key). So keep such a pow event only at the account's
+  --      earliest-ever owner/active/posting/memo block (= its creation).
+  --    - witness_signing: a pow creates the account's witness if it has none, with
+  --      the worker key as signing key — also for an account that already existed —
+  --      and leaves an existing witness's key alone (pow2 on an existing account
+  --      emits no signing key at all). Every witness is created by genesis, a
+  --      witness_update or a pow/pow2, all of which record a witness_signing
+  --      version, so keep a pow witness_signing event only at the account's
+  --      earliest-ever witness_signing block (= the witness's creation).
+  --    "earliest-ever" combines this batch's events with already-stored history.
   --    (The legacy keyauth provider instead kept pow ACTIVE for existing accounts
   --    and relied on a batch-scoped "drop if a non-pow op competes" filter, which is
   --    batch-boundary dependent; the creation-only rule above is what consensus does.)
@@ -110,23 +175,24 @@ BEGIN
   IF EXISTS (SELECT 1 FROM __events WHERE is_pow) THEN
     CREATE TEMP TABLE __filtered ON COMMIT DROP AS
     WITH earliest AS (
-      SELECT account_name, MIN(block_num) AS earliest_block
+      SELECT account_name, is_witness_signing, MIN(block_num) AS earliest_block
       FROM (
-        SELECT e.account_name, e.block_num FROM __events e
+        SELECT e.account_name, e.role = 'witness_signing', e.block_num FROM __events e
         UNION ALL
         -- Stored history is only consulted for accounts that have a pow event in
         -- this batch (their earliest_block decides whether the pow is kept); limit
         -- the scan to those few accounts rather than the whole table.
-        SELECT a.name, t.valid_from
+        SELECT a.name, t.role = 'witness_signing', t.valid_from
         FROM l2.authority_threshold t JOIN accounts_view a ON a.id = t.account_id
         WHERE a.name IN (SELECT account_name FROM __events WHERE is_pow)
-      ) x
-      GROUP BY account_name
+      ) x(account_name, is_witness_signing, block_num)
+      GROUP BY account_name, is_witness_signing
     )
     SELECT e.account_name, e.role, e.key_auth, e.account_auth, e.weight_threshold, e.w,
            e.block_num, e.op_seq
     FROM __events e
     JOIN earliest ea ON ea.account_name = e.account_name
+                    AND ea.is_witness_signing = (e.role = 'witness_signing')
     WHERE NOT e.is_pow
        OR e.block_num = ea.earliest_block;
   ELSE

@@ -9,7 +9,11 @@
   (`l2.check_authority`): single key, weighted threshold, wrong role, **as-of-block**
   (a key validates before a rotation but not after), multisig, account→account
   redirection, cycle/depth guards. Seeds the temporal tables + `hafd.accounts`
-  directly with synthetic keys (no crypto needed to exercise the algorithm).
+  directly with synthetic keys (no crypto needed to exercise the algorithm). Also
+  runs `update_authorities` over genesis and over synthetic witness_update /
+  witness_set_properties / pow / shutdown_witness ops to check the `witness_signing`
+  versions; the new_signing_key and witness-creating pow checks need a HAF with
+  haf#436 and are skipped, with a WARNING, on an older one.
 - `authority/install_5m.sql` + `run_l2.sql` + `check_5m_reference.sql` — syncs the
   temporal authority tables to block 5,000,000 on a 5M HAF database and checks them
   against a stored reference (row counts, account counts and a content hash of the

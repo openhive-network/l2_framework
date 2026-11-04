@@ -13,8 +13,9 @@
 --
 -- _role is free-form TEXT, not the L1 authority_role enum: an account type may define
 -- its own roles (e.g. a lite account's app-defined 'battle' key role). The standard L1
--- roles (owner/active/posting/memo) are reserved with their usual meaning; everything
--- else is an app-defined role resolved entirely by the owning resolver.
+-- roles (owner/active/posting/memo, and witness_signing: a witness's block-signing
+-- key) are reserved with their usual meaning; everything else is an app-defined role
+-- resolved entirely by the owning resolver.
 
 CREATE TABLE IF NOT EXISTS l2.resolver_registry (
   method      TEXT PRIMARY KEY,        -- DID method, e.g. 'lite'
@@ -69,7 +70,7 @@ BEGIN
   IF __method = 'hive' THEN
     -- L1 accounts only ever have the standard Hive roles; an app-defined role never
     -- applies to one. Unknown role => not satisfied (and keeps the enum cast safe).
-    IF _role NOT IN ('owner', 'active', 'posting', 'memo') THEN
+    IF _role NOT IN ('owner', 'active', 'posting', 'memo', 'witness_signing') THEN
       RETURN FALSE;
     END IF;
     RETURN check_authority(__id, _role::authority_role, _signer_keys, _as_of_block, _max_depth);

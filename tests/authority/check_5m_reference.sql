@@ -16,6 +16,8 @@
 -- database's collation (a linguistic collation ignores '-' and '.' in names at the
 -- first sort level). A deliberate change to update_authorities that alters these
 -- values must recapture the reference (run this script and copy the `actual` values).
+-- witness_signing rows are excluded: the reference predates their tracking and
+-- covers only the owner/active/posting/memo authorities KEYAUTH compared.
 --   psql "$DB" -f tests/authority/check_5m_reference.sql
 -- Raises on any mismatch, so ON_ERROR_STOP makes the script fail.
 \set ON_ERROR_STOP on
@@ -23,25 +25,25 @@ SET search_path TO l2, hive, hafd, public;
 
 CREATE TEMP TABLE authority_5m_actual AS
 SELECT 'authority_threshold' AS tbl,
-       (SELECT count(*) FROM l2.authority_threshold) AS total_rows,
+       (SELECT count(*) FROM l2.authority_threshold WHERE role <> 'witness_signing') AS total_rows,
        count(*) AS current_rows,
        count(DISTINCT t.account_id) AS accounts,
        md5(string_agg(concat_ws('|', a.name, t.role, t.weight_threshold), E'\n'
                       ORDER BY a.name COLLATE "C", t.role)) AS current_md5
 FROM l2.authority_threshold t JOIN hafd.accounts a ON a.id = t.account_id
-WHERE t.valid_to IS NULL
+WHERE t.valid_to IS NULL AND t.role <> 'witness_signing'
 UNION ALL
 SELECT 'authority_key',
-       (SELECT count(*) FROM l2.authority_key),
+       (SELECT count(*) FROM l2.authority_key WHERE role <> 'witness_signing'),
        count(*),
        count(DISTINCT k.account_id),
        md5(string_agg(concat_ws('|', a.name, k.role, encode(k.public_key, 'hex'), k.weight), E'\n'
                       ORDER BY a.name COLLATE "C", k.role, k.public_key))
 FROM l2.authority_key k JOIN hafd.accounts a ON a.id = k.account_id
-WHERE k.valid_to IS NULL
+WHERE k.valid_to IS NULL AND k.role <> 'witness_signing'
 UNION ALL
 SELECT 'authority_account',
-       (SELECT count(*) FROM l2.authority_account),
+       (SELECT count(*) FROM l2.authority_account WHERE role <> 'witness_signing'),
        count(*),
        count(DISTINCT r.account_id),
        md5(string_agg(concat_ws('|', a.name, r.role, ref.name, r.weight), E'\n'
@@ -49,7 +51,7 @@ SELECT 'authority_account',
 FROM l2.authority_account r
 JOIN hafd.accounts a ON a.id = r.account_id
 JOIN hafd.accounts ref ON ref.id = r.ref_account_id
-WHERE r.valid_to IS NULL;
+WHERE r.valid_to IS NULL AND r.role <> 'witness_signing';
 
 CREATE TEMP TABLE authority_5m_expected (tbl, total_rows, current_rows, accounts, current_md5) AS
 VALUES
