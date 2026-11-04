@@ -12,11 +12,12 @@
 # the base image was built from, installed as the image's `hived` user (uid 1000, the
 # uid AIDEV runs the container as).
 #
-# Base: hive/haf/testnet:6f476cfd = HAF develop 46558ea2 (the L2 digest/pubkey C
-# functions). Re-pin both ARGs together. Build with .aidev/runtime/build.sh.
-FROM registry.gitlab.syncad.com/hive/haf/testnet@sha256:34b5e138ffadfea20f4bc86cc6cc1ba1d774534970ee2d195e6c0927cd32061f
+# Base: hive/haf/testnet:066c23ff = HAF develop 066c23ff (the L2 digest/pubkey C
+# functions, and the miners/null genesis authorities of hive/haf#425). Re-pin the FROM
+# and HAF_COMMIT together. Build with .aidev/runtime/build.sh.
+FROM registry.gitlab.syncad.com/hive/haf/testnet@sha256:d1c825010c4e2a8efb70b8fdee2a905300d05de1e27fb5da8dcf90e7f0a5a8a3
 
-ARG HAF_COMMIT=46558ea2e814fb3af0365896ea7a7a02f4a327a2
+ARG HAF_COMMIT=066c23ff6465544da097b086e646c0b61dfedb54
 ARG POETRY_VERSION=2.1.3
 ARG SQLFLUFF_VERSION=4.4.0
 

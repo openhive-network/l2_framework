@@ -17,8 +17,8 @@ variables:
   # cleans up develop tags; HAF_COMMIT is the HAF revision the image was built from
   # (a clone provides the test-tools harness under tests/integration/haf-local-tools).
   # Re-pin the two together.
-  HAF_TESTNET_IMAGE: "registry.gitlab.syncad.com/hive/haf/testnet:cb3ae603@sha256:78cb29c7c6c8c698b8da0031d0ff2582eeb9da27008cfac98ab35bd64aeddb17"
-  HAF_COMMIT: "cb3ae603fd0325e518426311e532e5ae5b910052"
+  HAF_TESTNET_IMAGE: "registry.gitlab.syncad.com/hive/haf/testnet:066c23ff@sha256:d1c825010c4e2a8efb70b8fdee2a905300d05de1e27fb5da8dcf90e7f0a5a8a3"
+  HAF_COMMIT: "066c23ff6465544da097b086e646c0b61dfedb54"
 
 # Branch pipelines (what Workflows/Branch-Pipelines.gitlab-ci.yml gives), minus
 # AIDEV's branches: ai/* and session/* are verified by AIDEV's own slots

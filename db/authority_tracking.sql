@@ -24,25 +24,6 @@ RETURNS INT LANGUAGE sql IMMUTABLE AS $$
   SELECT CASE _hf WHEN 9 THEN 3202773 WHEN 21 THEN 35921786 WHEN 24 THEN 47797680 END;
 $$;
 
--- Genesis (block 1) authorities as hived's init_genesis created them. HAF's
--- hive.get_genesis_keyauths() emits only a MEMO row for 'miners' and 'null', but
--- hived gives both the impossible owner/active/posting authority {threshold 1, no
--- members}; without them those accounts would have no authority rows at all.
--- Supply each missing (account, role) as a member-less row (the shape HAF already
--- uses for 'temp'), and only where HAF does not emit it, so a fixed HAF
--- (hive/haf#425) wins.
-CREATE OR REPLACE FUNCTION genesis_keyauths()
-RETURNS SETOF hafd.key_type_c_int_to_enum
-LANGUAGE sql STABLE AS $$
-  WITH haf AS (SELECT * FROM hive.get_genesis_keyauths())
-  SELECT * FROM haf
-  UNION ALL
-  SELECT a.account_name, k.key_kind, NULL::BYTEA, NULL::TEXT, 1, 0
-  FROM (VALUES ('miners'), ('null')) a(account_name)
-  CROSS JOIN (VALUES ('OWNER'::hafd.key_type), ('ACTIVE'), ('POSTING')) k(key_kind)
-  WHERE NOT EXISTS (SELECT 1 FROM haf h WHERE h.account_name = a.account_name AND h.key_kind = k.key_kind);
-$$;
-
 CREATE OR REPLACE FUNCTION update_authorities(
     _first_block INT,
     _last_block  INT
@@ -73,7 +54,7 @@ BEGIN
     -- genesis authorities at block 1
     SELECT g.account_name, g.key_kind, g.key_auth, g.account_auth, g.weight_threshold, g.w,
            1 AS block_num, 0::BIGINT AS op_seq, FALSE AS is_pow
-    FROM genesis_keyauths() g
+    FROM hive.get_genesis_keyauths() g
     WHERE _first_block <= 1 AND 1 <= _last_block
     UNION ALL
     -- hardfork fixups at their (mainnet) blocks, with a max in-block op_seq so they
