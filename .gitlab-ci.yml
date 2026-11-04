@@ -12,14 +12,13 @@ variables:
   GIT_DEPTH: 0
   GIT_CLONE_PATH: $CI_BUILDS_DIR/fetch/$CI_RUNNER_SHORT_TOKEN/$CI_CONCURRENT_ID/$CI_PROJECT_PATH
   # Testnet HAF image carrying the l2_framework crypto C functions
-  # (hive.l2_transaction_digest / l2_pubkey_to_bytea). Until those land in HAF
-  # develop, set this to a testnet image built from the efrias/l2-framework HAF
-  # branch and HAF_COMMIT to the matching HAF revision (a clone provides the
-  # test-tools harness under tests/integration/haf-local-tools). Once the C funcs
-  # are in develop, point HAF_TESTNET_IMAGE at the stock develop testnet image.
-  HAF_TESTNET_IMAGE: "registry.gitlab.syncad.com/hive/haf/testnet:6f476cfd"
-  #HAF_COMMIT: "develop"
-  HAF_COMMIT: "develop"
+  # (hive.l2_transaction_digest / l2_pubkey_to_bytea), which are in HAF develop: the
+  # stock develop testnet image. Pinned by digest as well as tag, since the registry
+  # cleans up develop tags; HAF_COMMIT is the HAF revision the image was built from
+  # (a clone provides the test-tools harness under tests/integration/haf-local-tools).
+  # Re-pin the two together.
+  HAF_TESTNET_IMAGE: "registry.gitlab.syncad.com/hive/haf/testnet:cb3ae603@sha256:78cb29c7c6c8c698b8da0031d0ff2582eeb9da27008cfac98ab35bd64aeddb17"
+  HAF_COMMIT: "cb3ae603fd0325e518426311e532e5ae5b910052"
 
 # Branch pipelines (what Workflows/Branch-Pipelines.gitlab-ci.yml gives), minus
 # AIDEV's branches: ai/* and session/* are verified by AIDEV's own slots
@@ -119,7 +118,7 @@ build_images:
 #   - test_verify_authority_oracle: l2.check_authority vs hived verify_account_authority.
 #
 # Skipped unless HAF_TESTNET_IMAGE is set (it needs a testnet HAF image carrying the
-# l2 crypto C functions). HAF_COMMIT selects the HAF checkout cloned for the harness.
+# l2 crypto C functions). HAF_COMMIT selects the HAF revision fetched for the harness.
 test_e2e:
   extends: .docker_image_builder_job_template
   stage: test
@@ -137,8 +136,10 @@ test_e2e:
   # pulls hiveio-test-tools from PyPI) -- no submodules needed; hived comes from the
   # prebuilt HAF_TESTNET_IMAGE. Requires the l2_framework CI job token to have read
   # access to hive/haf (add this project to hive/haf's CI job-token allowlist if private).
-  - git clone --depth 1 --branch "$HAF_COMMIT"
-      "${CI_SERVER_PROTOCOL}://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}:${CI_SERVER_PORT}/hive/haf.git" haf_src
+  - git init -q haf_src
+  - git -C haf_src fetch -q --depth 1
+      "${CI_SERVER_PROTOCOL}://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}:${CI_SERVER_PORT}/hive/haf.git" "$HAF_COMMIT"
+  - git -C haf_src checkout -q FETCH_HEAD
   - HAF_SRC_DIR="$CI_PROJECT_DIR/haf_src" L2_FRAMEWORK_DIR="$CI_PROJECT_DIR"
       "$CI_PROJECT_DIR/scripts/run_e2e_test.sh"
   artifacts:

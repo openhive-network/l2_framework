@@ -4,8 +4,8 @@
 #
 # Requirements:
 #   - A *testnet* HAF image that contains the l2_framework crypto C functions
-#     (hive.l2_transaction_digest / l2_pubkey_to_bytea). Until those land in HAF
-#     develop, that is an image built from the efrias/l2-framework HAF branch:
+#     (hive.l2_transaction_digest / l2_pubkey_to_bytea): the HAF develop testnet
+#     image (registry.gitlab.syncad.com/hive/haf/testnet:<commit>), or one built with
 #       POSTGRES_VERSION=17 haf/scripts/ci-helpers/build_instance.sh <tag> <haf_src> \
 #         <registry> --network-type=testnet
 #   - The HAF source tree (for the test-tools harness in
