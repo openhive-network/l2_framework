@@ -98,49 +98,62 @@ def haf_emits_new_signing_key(session: Any) -> bool:
 def check_witness_signing_tracking(session: Any, init_node: Any, haf_node: Any, wallet: Any) -> None:
     """alice becomes a witness signing with w1, switches to w2 with
     witness_set_properties, then disables herself (null key) with witness_update.
-    After each change the l2 key matches hived's signing_key; afterwards each key
-    verifies as of its own block only."""
+    Each change opens one witness_signing version at its op's block, and the l2 key
+    as of the block where hived reported each key is that key."""
     w1, w2 = tt.Account("alice", secret="sign1"), tt.Account("alice", secret="sign2")
     null_key = w1.public_key[:3] + "1111111111111111111111111111111114T1Anm"
     for acct in (w1, w2):
         wallet.api.import_key(acct.private_key)
     new_key_tracked = haf_emits_new_signing_key(session)
 
-    def change(do: Callable[[], object]) -> tuple[int, int]:
-        before = init_node.get_last_block_number()
+    # While alice has a live key she is scheduled to produce blocks no node can sign,
+    # so the three changes go back to back and l2 is driven once afterwards.
+    def change(do: Callable[[], object], expected_key: str) -> int:
+        """Broadcast, wait until hived reports `expected_key`; return that block."""
         do()
-        return before, advance_and_drive(init_node, haf_node, 4)
+        for _ in range(5):
+            init_node.wait_number_of_blocks(1)
+            if hived_signing_key(init_node, "alice") == expected_key:
+                return int(init_node.get_last_block_number())
+        raise AssertionError(f"hived never reported alice's signing key {expected_key}")
 
-    b1, h1 = change(lambda: wallet.api.update_witness("alice", "http://url.html", w1.public_key, WITNESS_PROPS))
-    b2, h2 = change(lambda: wallet.send([WitnessSetPropertiesOperation(
+    h1 = change(lambda: wallet.api.update_witness("alice", "http://url.html", w1.public_key, WITNESS_PROPS),
+                w1.public_key)
+    h2 = change(lambda: wallet.send([WitnessSetPropertiesOperation(
         owner="alice", props=[("key", pubkey_to_bytea_hex(session, w1.public_key)),
                               ("new_signing_key", pubkey_to_bytea_hex(session, w2.public_key))])],
-        broadcast=True, blocking=True))
-    hived_h2 = hived_signing_key(init_node, "alice")
-    b3, h3 = change(lambda: wallet.api.update_witness("alice", "http://url.html", null_key, WITNESS_PROPS))
+        broadcast=True, blocking=True), w2.public_key)
+    h3 = change(lambda: wallet.api.update_witness("alice", "http://url.html", null_key, WITNESS_PROPS),
+                null_key)
+    head = advance_and_drive(init_node, haf_node, 3)
 
-    assert hived_h2 == w2.public_key
-    assert hived_signing_key(init_node, "alice") == null_key
-    null_hex = session.execute(text("SELECT encode(l2.null_public_key(), 'hex')")).scalar()
-    assert l2_signing_key_hex(session, "alice", h3) == [null_hex], "a disabled witness's key is the null key"
+    op_blocks = [r[0] for r in session.execute(text(
+        "SELECT ov.block_num FROM hive.operations_view ov "
+        "JOIN hafd.operation_types ot ON ot.id = ov.op_type_id "
+        "WHERE ot.name IN ('hive::protocol::witness_update_operation', "
+        "                  'hive::protocol::witness_set_properties_operation') "
+        "AND ov.body_value->>'owner' = 'alice' ORDER BY ov.id")).fetchall()]
+    assert len(op_blocks) == 3, op_blocks
 
     # one version per change, opened at the change's block
     versions = session.execute(text(
-        "SELECT valid_from, valid_to, weight_threshold FROM l2.authority_threshold "
+        "SELECT valid_from, weight_threshold FROM l2.authority_threshold "
         "WHERE account_id=:a AND role='witness_signing' ORDER BY valid_from"),
         {"a": account_id(session, "alice")}).fetchall()
-    assert len(versions) == 3, versions
-    for (valid_from, _, threshold), before, head in zip(versions, (b1, b2, b3), (h1, h2, h3)):
-        assert before < valid_from <= head and threshold == 1, versions
+    assert [(v, t) for v, t in versions] == [(b, 1) for b in op_blocks], (versions, op_blocks)
 
-    # as of each change's head block, the key hived reported then
+    null_hex = session.execute(text("SELECT encode(l2.null_public_key(), 'hex')")).scalar()
+    assert l2_signing_key_hex(session, "alice", h3) == [null_hex], "a disabled witness's key is the null key"
+    assert l2_signing_key_hex(session, "alice", head) == [null_hex]
+
+    # as of the block where hived reported each key
     assert l2_signing_key_hex(session, "alice", h1) == [pubkey_to_bytea_hex(session, w1.public_key)]
     assert l2_check_authority(session, "alice", "witness_signing", [w1.public_key], h1) is True
-    assert l2_check_authority(session, "alice", "witness_signing", [w1.public_key], b1) is False
+    assert l2_check_authority(session, "alice", "witness_signing", [w1.public_key], op_blocks[0] - 1) is False
     assert l2_check_authority(session, "alice", "witness_signing", [w1.public_key], h3) is False
     assert l2_check_authority(session, "alice", "witness_signing", [w2.public_key], h3) is False
     if new_key_tracked:
-        assert l2_signing_key_hex(session, "alice", h2) == [pubkey_to_bytea_hex(session, hived_h2)]
+        assert l2_signing_key_hex(session, "alice", h2) == [pubkey_to_bytea_hex(session, w2.public_key)]
         assert l2_check_authority(session, "alice", "witness_signing", [w2.public_key], h2) is True
         assert l2_check_authority(session, "alice", "witness_signing", [w1.public_key], h2) is False
     else:
