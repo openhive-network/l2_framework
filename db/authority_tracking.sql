@@ -25,6 +25,14 @@
 -- pow semantics (matching hived's evaluators): a pow/pow2 op changes an account's
 -- owner/active/posting/memo authorities only when it creates the account, and its
 -- witness signing key only when it creates the witness (see step 2).
+--
+-- The context opts into HAF early block processing (l2_framework_app.sql), so
+-- update_authorities runs while hived replays with psql-massive-index-policy=
+-- keep-monotonic and may read hafd tables only through the indexes that policy keeps
+-- (hafd.indexes_constraints.massive_sync_class = 'keep'): operations by block range,
+-- accounts by name and id. A step that needs a deferred index (e.g. operations by
+-- op_type_id, hive_operations_op_type_id_block_num) must first wait for it with
+-- hive.wait_for_core_indexes.
 
 -- mainnet hardfork blocks at which authorities were patched (see keyauth.sql)
 CREATE OR REPLACE FUNCTION hf_fix_block(_hf INT)
@@ -32,31 +40,8 @@ RETURNS INT LANGUAGE sql IMMUTABLE AS $$
   SELECT CASE _hf WHEN 9 THEN 3202773 WHEN 21 THEN 35921786 WHEN 24 THEN 47797680 END;
 $$;
 
--- Genesis (block 1) authorities as hived's init_genesis created them. HAF's
--- hive.get_genesis_keyauths() emits only a MEMO row for 'miners' and 'null', but
--- hived gives both the impossible owner/active/posting authority {threshold 1, no
--- members}; without them those accounts would have no authority rows at all.
--- Supply each missing (account, role) as a member-less row (the shape HAF already
--- uses for 'temp'), and only where HAF does not emit it, so a fixed HAF
--- (hive/haf#425) wins.
-CREATE OR REPLACE FUNCTION genesis_keyauths()
-RETURNS SETOF hafd.key_type_c_int_to_enum
-LANGUAGE sql STABLE AS $$
-  WITH haf AS (SELECT * FROM hive.get_genesis_keyauths())
-  SELECT * FROM haf
-  UNION ALL
-  SELECT a.account_name, k.key_kind, NULL::BYTEA, NULL::TEXT, 1, 0
-  FROM (VALUES ('miners'), ('null')) a(account_name)
-  CROSS JOIN (VALUES ('OWNER'::hafd.key_type), ('ACTIVE'), ('POSTING')) k(key_kind)
-  WHERE NOT EXISTS (SELECT 1 FROM haf h WHERE h.account_name = a.account_name AND h.key_kind = k.key_kind)
-  UNION ALL
-  -- init_genesis also creates the initminer witness, signing with the init key (its
-  -- owner key); HAF emits no WITNESS_SIGNING genesis row for it.
-  SELECT h.account_name, 'WITNESS_SIGNING'::hafd.key_type, h.key_auth, NULL::TEXT, 1, 1
-  FROM haf h
-  WHERE h.account_name = 'initminer' AND h.key_kind = 'OWNER' AND h.key_auth IS NOT NULL
-    AND NOT EXISTS (SELECT 1 FROM haf w WHERE w.account_name = 'initminer' AND w.key_kind = 'WITNESS_SIGNING');
-$$;
+-- Removes the pre-#8 miners/null genesis workaround from installs that predate its removal.
+DROP FUNCTION IF EXISTS genesis_keyauths();
 
 -- hived's public_key_type(): the signing key of a disabled witness.
 CREATE OR REPLACE FUNCTION null_public_key()
@@ -96,12 +81,22 @@ BEGIN
       'hive::protocol::shutdown_witness_operation'
     )
   ),
+  genesis AS (SELECT * FROM hive.get_genesis_keyauths()),
   raw AS (
     -- genesis authorities at block 1
     SELECT g.account_name, g.key_kind, g.key_auth, g.account_auth, g.weight_threshold, g.w,
            1 AS block_num, 0::BIGINT AS op_seq, FALSE AS is_pow
-    FROM genesis_keyauths() g
+    FROM genesis g
     WHERE _first_block <= 1 AND 1 <= _last_block
+    UNION ALL
+    -- init_genesis also creates the initminer witness, signing with the init key (its
+    -- owner key); HAF emits no WITNESS_SIGNING genesis row for it.
+    SELECT g.account_name, 'WITNESS_SIGNING'::hafd.key_type, g.key_auth, NULL::TEXT, 1, 1,
+           1, 0::BIGINT, FALSE
+    FROM genesis g
+    WHERE _first_block <= 1 AND 1 <= _last_block
+      AND g.account_name = 'initminer' AND g.key_kind = 'OWNER' AND g.key_auth IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM genesis w WHERE w.account_name = 'initminer' AND w.key_kind = 'WITNESS_SIGNING')
     UNION ALL
     -- hardfork fixups at their (mainnet) blocks, with a max in-block op_seq so they
     -- win their block over any regular op (mirrors the provider's op_stable_id).

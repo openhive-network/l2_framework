@@ -112,6 +112,33 @@ BEGIN
 END
 $$;
 
+-- Block processing (process_blocks -> update_authorities, authority_tracking.sql)
+-- reads hafd.operations by block range (pk_hive_operations,
+-- hive_operations_block_num_id_idx, hive_operations_block_num_trx_in_block_idx),
+-- hafd.accounts by name and id, and hafd.blocks_reversible/operations_reversible/
+-- accounts_reversible through the context views: all indexes HAF keeps through a
+-- keep-monotonic massive sync. It filters operations by type after the block-range
+-- scan, so it does not need the deferred hive_operations_op_type_id_block_num, and
+-- hafd.operation_types is not an irreversible table, so its indexes are never
+-- dropped. The context can therefore process blocks while hived still replays.
+-- Outside the creation block so a reinstall or upgrade opts in as well.
+DO $$
+DECLARE
+  __schema_name VARCHAR;
+BEGIN
+  SHOW SEARCH_PATH INTO __schema_name;
+  IF EXISTS (
+    SELECT 1 FROM pg_proc p
+    JOIN pg_namespace n ON p.pronamespace = n.oid
+    WHERE n.nspname = 'hive' AND p.proname = 'app_context_set_early_block_processing'
+  ) THEN
+    PERFORM hive.app_context_set_early_block_processing(ARRAY[__schema_name]::hive.contexts_group);
+  ELSE
+    RAISE NOTICE 'HAF has no hive.app_context_set_early_block_processing() — % processes blocks once HAF is ready', __schema_name;
+  END IF;
+END
+$$;
+
 -- "Currently effective" convenience indexes (partial, current rows only) +
 -- as-of-block lookup support. Created here so they exist before live sync.
 CREATE INDEX IF NOT EXISTS idx_authority_key_lookup
