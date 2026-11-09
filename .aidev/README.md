@@ -27,7 +27,7 @@ the exit code is the verdict.
 |---|---|
 | `static` | `shellcheck` on every `*.sh` (CI's `lint_bash_scripts`, but failing on findings); `sqlfluff lint` over `db/` and `tests/`, report-only as CI's `lint_sql_scripts` is (a skipped case names the count, `sql-lint.json` has the findings) |
 | `install` | `scripts/install_app.sh` into the image's HAF database, then once more: a reinstall (what a haf_api_node `up` does) must find the context and skip |
-| `unit` | `tests/authority/authority_test.sql` and `early_block_processing_test.sql` through psql (the verifier's unit tests and the keep-monotonic early block processing check, need `install`) and `tests/jcs/test_jcs_digest.py` through pytest in the harness env → `unit-jcs.xml` |
+| `unit` | `tests/authority/authority_test.sql`, `early_block_processing_test.sql` and `tests/app_driver/register_app_test.sql` through psql (the verifier's unit tests, the keep-monotonic early block processing check and `l2.register_app`'s dependency resolution, need `install`) and `tests/jcs/test_jcs_digest.py` through pytest in the harness env → `unit-jcs.xml` |
 | `e2e` | `tests/integration/test_l2_notes.py`, `test_authority_tracking.py`, `test_verify_authority_oracle.py`, `test_register_app_custom_json_id.py`, `test_l2_apply_signer_keys.py` under HAF's test-tools harness, as `scripts/run_e2e_test.sh` runs them in CI (each test spins its own hived testnet and database) → `e2e.xml` |
 
 | Slot | Steps | Time |
