@@ -19,6 +19,10 @@
   (rolled back) HAF delivers blocks to it before `hive.is_instance_ready()` and
   `process_blocks` reads no hafd table through a deferred index. Skipped on a HAF
   without `hive.app_context_set_early_block_processing`.
+- `app_driver/register_app_test.sql` — `l2.register_app` resolves each `_depends_on`
+  context to the registered application holding it (an application named after its
+  context, or one that is not, as hivemind's `hivemind` with context `hivemind_app`),
+  and names a context no application holds in its error. Stub applications, rolled back.
 - `authority/install_5m.sql` + `run_l2.sql` + `check_5m_reference.sql` — syncs the
   temporal authority tables to block 5,000,000 on a 5M HAF database and checks them
   against a stored reference (row counts, account counts and a content hash of the

@@ -284,7 +284,10 @@ $$;
 --   process_blocks before calling this; it is never overwritten). Generated or not,
 --   process_blocks should pin search_path to the consumer schema so it runs correctly
 --   from a driver session (which has no app-specific search_path).
--- _depends_on: registered application names this app must never run ahead of.
+-- _depends_on: contexts of the applications this app must never run ahead of; each is
+--   resolved to the registered application that holds it (an application need not be
+--   named after its context, e.g. hivemind registers as 'hivemind' with context
+--   'hivemind_app'). A context no registered application holds is an error.
 -- _app_id: the custom_json id the generated process_blocks listens on. When NULL, a
 --   zero-argument <schema>.custom_json_id() present at registration is called on every
 --   range (so a reinstall under another id needs no re-registration); without it the id
@@ -310,6 +313,7 @@ DECLARE
   __id_expr TEXT;
   __id_src  TEXT;
   __dep     TEXT;
+  __dep_app TEXT;
 BEGIN
   IF __proc IS NULL THEN
     __proc := format('%I.process_blocks', __schema);
@@ -344,7 +348,11 @@ BEGIN
   -- (plain TEXT loop var: a hive.context_name local would be NULL-initialised, which
   -- that NOT NULL domain rejects on block entry)
   FOR __dep IN SELECT d::TEXT FROM unnest(COALESCE(_depends_on, ARRAY[]::hive.context_name[])) AS d LOOP
-    PERFORM hive.app_add_dependency(_context::TEXT, __dep);
+    SELECT a.name INTO __dep_app FROM hafd.applications a WHERE a.contexts @> ARRAY[__dep];
+    IF __dep_app IS NULL THEN
+      RAISE EXCEPTION 'l2.register_app: no registered application holds context %; install it first', __dep;
+    END IF;
+    PERFORM hive.app_add_dependency(_context::TEXT, __dep_app);
   END LOOP;
   RAISE NOTICE 'l2.register_app: % registered (process procedure %, depends on %)',
     _context, __proc, _depends_on;
