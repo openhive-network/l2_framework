@@ -11,8 +11,9 @@
 #   - install  scripts/install_app.sh into the image's HAF database, then once more:
 #              the second run must find the context and skip, not fail
 #   - unit     tests/authority/authority_test.sql, early_block_processing_test.sql and
-#              tests/app_driver/register_app_test.sql (psql, needs `install`) and
-#              tests/jcs/test_jcs_digest.py (pytest in the harness env): unit-jcs.xml
+#              tests/app_driver/register_app_test.sql (psql, needs `install`),
+#              tests/jcs/test_jcs_digest.py (pytest in the harness env): unit-jcs.xml, and
+#              tests/scripts/process_blocks_stop_test.sh (SIGTERM stops the processor)
 #   - e2e      the integration tests under HAF's test-tools harness, as CI's test_e2e
 #              runs them (scripts/run_e2e_test.sh): e2e.xml
 #

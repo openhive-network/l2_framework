@@ -72,6 +72,10 @@ step_unit_register_app() {
     psql "$db_url" -v ON_ERROR_STOP=on -f tests/app_driver/register_app_test.sql
 }
 
+step_unit_process_blocks_stop() {
+    "$src/tests/scripts/process_blocks_stop_test.sh" "$db_url"
+}
+
 step_unit_jcs() {
     cd "$harness" || return 1
     L2_TEST_DB_URL="$db_url" poetry run pytest -p no:cacheprovider -o addopts= \
@@ -100,7 +104,8 @@ for s in ${L2_CHECK_STEPS:?L2_CHECK_STEPS must list the steps}; do
         install) run install step_install ;;
         unit) run unit-authority step_unit_authority; run unit-early-block-processing step_unit_early_block_processing
               run unit-register-app step_unit_register_app
-              run unit-jcs step_unit_jcs ;;
+              run unit-jcs step_unit_jcs
+              run unit-process-blocks-stop step_unit_process_blocks_stop ;;
         e2e) run e2e step_e2e ;;
         *) echo "unknown step: $s" >&2; status=1 ;;
     esac

@@ -4,6 +4,10 @@
 set -e
 set -o pipefail
 
+SCRIPTPATH="$( cd -- "$(dirname "$0")" >/dev/null 2>&1 || exit 1; pwd -P )"
+# shellcheck source=scripts/stop_forwarding.sh
+. "$SCRIPTPATH/stop_forwarding.sh"
+
 print_help () {
     echo "Usage: $0 [OPTION[=VALUE]]..."
     echo "  --host=VALUE          PostgreSQL host (default: haf)"
@@ -42,7 +46,7 @@ echo "Starting l2_framework processing (schema=${L2_SCHEMA}, stop-at=${BLOCK_LIM
 # Record startup time so the container healthcheck can confirm the processor started.
 date -uIseconds > /tmp/l2_framework_startup_time.txt
 
-psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on \
+run_stoppable psql "$POSTGRES_ACCESS" -v ON_ERROR_STOP=on \
   -c "\timing" \
   -c "SET SEARCH_PATH TO ${L2_SCHEMA};" \
   -c "CALL main('${L2_SCHEMA}'::hive.context_name, ${BLOCK_LIMIT});"
