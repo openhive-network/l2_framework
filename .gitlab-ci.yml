@@ -13,12 +13,13 @@ variables:
   GIT_CLONE_PATH: $CI_BUILDS_DIR/fetch/$CI_RUNNER_SHORT_TOKEN/$CI_CONCURRENT_ID/$CI_PROJECT_PATH
   # Testnet HAF image carrying the l2_framework crypto C functions
   # (hive.l2_transaction_digest / l2_pubkey_to_bytea), which are in HAF develop: the
-  # stock develop testnet image. Pinned by digest as well as tag, since the registry
+  # stock develop testnet image of HAF f5edbb9e (hive 1.28.9, PostgreSQL 18.7), under
+  # the kept tag v-l2-f5edbb9e. Pinned by digest as well as tag, since the registry
   # cleans up develop tags; HAF_COMMIT is the HAF revision the image was built from
   # (a clone provides the test-tools harness under tests/integration/haf-local-tools).
   # Re-pin the two together.
-  HAF_TESTNET_IMAGE: "registry.gitlab.syncad.com/hive/haf/testnet:066c23ff@sha256:d1c825010c4e2a8efb70b8fdee2a905300d05de1e27fb5da8dcf90e7f0a5a8a3"
-  HAF_COMMIT: "066c23ff6465544da097b086e646c0b61dfedb54"
+  HAF_TESTNET_IMAGE: "registry.gitlab.syncad.com/hive/haf/testnet:v-l2-f5edbb9e@sha256:6416caa91ba709beafe0f80af7b0c61686bd705bfbc2882f04da6854c6b7fafe"
+  HAF_COMMIT: "f5edbb9e4a670cf4da2b2c3975c43b24f18cec5d"
 
 # Branch pipelines (what Workflows/Branch-Pipelines.gitlab-ci.yml gives), minus
 # AIDEV's branches: ai/* and session/* are verified by AIDEV's own slots
