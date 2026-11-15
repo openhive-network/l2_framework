@@ -24,7 +24,8 @@ _request_stop() {
     echo "Stop requested; cancelling the running statement..." >&2
     kill -INT "$_stoppable_pid" 2>/dev/null || true
     # psql only reacts to SIGINT while a statement runs (not while it connects).
-    ( sleep "$STOP_GRACE_SECONDS"; kill -TERM "$_stoppable_pid" 2>/dev/null ) &
+    # Detached from stdout/stderr so its leftover sleep cannot hold a LOG_FILE tee open.
+    ( sleep "$STOP_GRACE_SECONDS"; kill -TERM "$_stoppable_pid" 2>/dev/null ) >/dev/null 2>&1 &
     _stop_watchdog_pid=$!
 }
 
