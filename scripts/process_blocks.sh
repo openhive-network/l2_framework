@@ -39,6 +39,24 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+if [ -n "${LOG_FILE:-}" ]; then
+    # Also append all output to LOG_FILE (haf_api_node keeps it in the datadir).
+    # tee -i ignores the SIGINT a terminal sends the whole group, so it drains to the
+    # end; on exit, close our side of the pipe and give it a moment to finish so the
+    # last lines ("Stopped on request.") reach the file before the container goes away.
+    # The wait is bounded: a leftover child still holding the pipe must not delay a stop.
+    exec > >(tee -i -a "$LOG_FILE") 2>&1
+    _log_tee_pid=$!
+    _drain_log_tee() {
+        exec >&- 2>&-
+        for _ in $(seq 20); do
+            kill -0 "$_log_tee_pid" 2>/dev/null || return 0
+            sleep 0.1
+        done
+    }
+    trap _drain_log_tee EXIT
+fi
+
 POSTGRES_ACCESS=${POSTGRES_URL:-"postgresql://$POSTGRES_USER@$POSTGRES_HOST:$POSTGRES_PORT/haf_block_log?application_name=l2_framework_processing"}
 
 echo "Starting l2_framework processing (schema=${L2_SCHEMA}, stop-at=${BLOCK_LIMIT})..."
