@@ -12,13 +12,13 @@
 # the base image was built from, installed as the image's `hived` user (uid 1000, the
 # uid AIDEV runs the container as).
 #
-# Base: hive/haf/testnet:v-l2-f5edbb9e = HAF develop f5edbb9e (hive 1.28.9 on
-# PostgreSQL 18.7; the L2 digest/pubkey C functions, and the miners/null genesis
-# authorities of hive/haf#425), the image manifest that kept tag's index wraps.
+# Base: hive/haf/testnet:v-l2-ec8b7b47 = HAF develop ec8b7b47 (delegate_rc as its own
+# operation, hive/haf#500/#506; the L2 digest/pubkey C functions, and the miners/null
+# genesis authorities of hive/haf#425), the image manifest that kept tag's index wraps.
 # Re-pin the FROM and HAF_COMMIT together. Build with .aidev/runtime/build.sh.
-FROM registry.gitlab.syncad.com/hive/haf/testnet@sha256:040d72d4495fbb34dbd7c0184a15c8e90902f0f790a0b0686320836fb7af13f2
+FROM registry.gitlab.syncad.com/hive/haf/testnet@sha256:878705d172864511fcb4eaa1e6a7b51e8723e62fd49dfd515e1a757568fff371
 
-ARG HAF_COMMIT=f5edbb9e4a670cf4da2b2c3975c43b24f18cec5d
+ARG HAF_COMMIT=ec8b7b4798c8ce417b99f14d704d5cf3922102cb
 ARG POETRY_VERSION=2.1.3
 ARG SQLFLUFF_VERSION=4.4.0
 
