@@ -95,6 +95,11 @@ lint_sql_scripts:
 build_images:
   extends: .docker_image_builder_job_template
   stage: build
+  rules:
+  # AIDEV's publish: (.aidev/project.yaml) owns aidev/integration's image tags.
+  - if: $CI_COMMIT_BRANCH == "aidev/integration"
+    when: never
+  - when: on_success
   before_script:
   - !reference [.docker_image_builder_job_template, before_script]
   - |
