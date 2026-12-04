@@ -14,12 +14,12 @@ variables:
   # Testnet HAF image carrying the l2_framework crypto C functions
   # (hive.l2_transaction_digest / l2_pubkey_to_bytea), which are in HAF develop: the
   # stock develop testnet image of HAF c7f79db4 (hive develop 03e81875: the p2p
-  # hardening and consolidation; hive/haf#523-#525), under the kept tag
-  # v-l2-c7f79db4. Pinned by digest as well as tag, since the registry
-  # cleans up develop tags; HAF_COMMIT is the HAF revision the image was built from
+  # hardening and consolidation; hive/haf#523-#525), referenced through the aidev
+  # kept pin (aidev#20702) on that HAF c7f79db4 testnet image, which survives the
+  # registry's cleanup of develop tags; HAF_COMMIT is the HAF revision the image was built from
   # (a clone provides the test-tools harness under tests/integration/haf-local-tools).
   # Re-pin the two together.
-  HAF_TESTNET_IMAGE: "registry.gitlab.syncad.com/hive/haf/testnet:v-l2-c7f79db4@sha256:b7f5a979e37def3a7b4b71329fe67f3b6606f9254a9679ec6cf7328064202249"
+  HAF_TESTNET_IMAGE: "registry.gitlab.syncad.com/hive/haf/testnet:pin-v-l2-c7f79db4@sha256:b4640649f8464cb5d3daa18dce1dd8630ce7f816bc3c90b817b105bf02051459"
   HAF_COMMIT: "c7f79db49d7aca2337ad65d55211310fb5bc7a5d"
 
 # Branch pipelines (what Workflows/Branch-Pipelines.gitlab-ci.yml gives), minus
