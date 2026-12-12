@@ -81,3 +81,32 @@ verification:
 
 # Capability grants for target-side code. Empty until this project needs one.
 capabilities: []
+
+# Images AIDEV builds and publishes on every promote to branches.integration
+# (#14188), replacing CI's build_images/publish_images jobs, which stay until a
+# promote has published through here. Mirrors scripts/build_images.sh: one image,
+# the Dockerfile's last stage, repo root as context, under the repository CI
+# pushes and stacks.yaml resolves. `inputs` are the Dockerfile's COPY sources
+# plus .dockerignore (the context is the repo root); a promote touching none of
+# them re-tags the previous digest instead of building (#20699). No stable
+# channel: this project hands off to master by merge request, not `aidev release`.
+publish:
+  images:
+    - name: l2-framework
+      repository: registry.gitlab.syncad.com/hive/l2_framework/l2-framework
+      dockerfile: Dockerfile
+      context: .
+      target: full
+      args:
+        BUILDKIT_INLINE_CACHE: "1"
+      inputs:
+        - Dockerfile
+        - .dockerignore
+        - scripts/install_app.sh
+        - scripts/process_blocks.sh
+        - scripts/stop_forwarding.sh
+        - db
+        - docker/scripts/docker-entrypoint.sh
+  channels:
+    integration: integration
+  credentials: hive-registry
