@@ -65,6 +65,7 @@ default:
     when: always
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 lint_bash_scripts:
   extends: .lint_job
@@ -114,6 +115,7 @@ build_images:
     $CI_PROJECT_DIR/scripts/build_images.sh --push
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 # L2 testnet integration tests (scripts/run_e2e_test.sh), all under the test-tools
 # harness against a testnet HAF:
@@ -157,6 +159,7 @@ test_e2e:
     - l2_e2e_report.xml
   tags:
   - public-runner-docker
+  - $RUNNER_TRUST
 
 publish_images:
   extends: .docker_publish_job_template
